@@ -40,7 +40,8 @@ type updateInfo struct {
 type updateRecord struct {
 	Version string `json:"version"`
 	Tries   int    `json:"tries"`
-	Window  bool   `json:"window"` // open the window again afterwards
+	Window  bool   `json:"window"`  // open the window again afterwards
+	Started bool   `json:"started"` // setup closed our window and icon; nobody has brought them back yet
 }
 
 type release struct {
@@ -269,7 +270,7 @@ func (a *App) upgrade(asked, install bool) error {
 		return fail(errors.New("ملف التحديث تغيّر، وراح يتنزّل من جديد"))
 	}
 	rec.Tries++
-	rec.Window = install
+	rec.Window, rec.Started = install, true
 	if err := writeJSON(a.path("update.json"), rec); err != nil {
 		return fail(err)
 	}
@@ -286,14 +287,32 @@ func (a *App) isReady() bool {
 	return a.update.Ready
 }
 
-// Updated reports whether this is the first start after an update, and whether
-// the window was open before it.
-func (a *App) Updated() (updated, window bool) {
+// Updated reports whether this is the first start after an update, successful
+// or not, and whether the window was open before it. Setup closes the window
+// and the tray icon either way, so the caller brings them back.
+func (a *App) Updated() (restarted, window bool) {
 	var rec updateRecord
-	if readJSON(a.path("update.json"), &rec) != nil || rec.Version != a.opt.Version {
+	if readJSON(a.path("update.json"), &rec) != nil {
 		return false, false
 	}
-	os.Remove(a.path("update.json"))
-	log.Printf("updated to %s", a.opt.Version)
-	return true, rec.Window
+	if !newer(rec.Version, a.opt.Version) {
+		os.Remove(a.path("update.json"))
+		if rec.Version != a.opt.Version {
+			return false, false
+		}
+		log.Printf("updated to %s", a.opt.Version)
+		return true, rec.Window
+	}
+	if !rec.Started {
+		return false, false
+	}
+	log.Printf("the update to %s did not finish", rec.Version)
+	a.mu.Lock()
+	a.update.Error = "ما كمل التحديث إلى " + rec.Version + "، ورجعت نسختك السابقة. جرّب مرة ثانية"
+	a.mu.Unlock()
+	window, rec.Window, rec.Started = rec.Window, false, false // the number of tries stays
+	if err := writeJSON(a.path("update.json"), rec); err != nil {
+		log.Print("update: ", err)
+	}
+	return true, window
 }

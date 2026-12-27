@@ -28,7 +28,7 @@ func renewExtension() {
 		return
 	}
 	if _, err := extractExtension(); err != nil {
-		logTo("naqaa-app.log")
+		logTo(appLog())
 		log.Print("extension: ", err)
 	}
 }
@@ -75,14 +75,19 @@ func trayReady() {
 	check := systray.AddMenuItem("تحقق من التحديثات", "نسختك "+version)
 	quit := systray.AddMenuItem("أخفِ الأيقونة (الحماية تبقى)", "")
 
-	systray.SetOnTapped(func() { spawn() })
+	window := func() {
+		if err := spawn(); err != nil {
+			go alert("ما قدرنا نفتح نافذة نقاء. افتحه من قائمة ابدأ.\n\n" + err.Error())
+		}
+	}
+	systray.SetOnTapped(window)
 	refresh := make(chan struct{}, 1)
 	do := func(path string, body any) {
 		if rt, ok := connect(0); ok {
 			if r, err := call(rt, "POST", path, body); err == nil {
 				r.Body.Close()
 			} else {
-				spawn() // the window asks for the PIN or says what is wrong
+				window() // the window asks for the PIN or says what is wrong
 			}
 		}
 		select {
@@ -90,21 +95,24 @@ func trayReady() {
 		default:
 		}
 	}
+	// Clicks are lost while nobody waits for them, so nothing slow runs here.
 	go func() {
 		for {
 			select {
 			case <-open.ClickedCh:
-				spawn()
+				window()
 			case <-p15.ClickedCh:
-				do("pause", map[string]int{"minutes": 15})
+				go do("pause", map[string]int{"minutes": 15})
 			case <-p60.ClickedCh:
-				do("pause", map[string]int{"minutes": 60})
+				go do("pause", map[string]int{"minutes": 60})
 			case <-resume.ClickedCh:
-				do("protection", map[string]bool{"on": true})
+				go do("protection", map[string]bool{"on": true})
 			case <-check.ClickedCh:
 				check.Disable()
-				check.SetTitle(lookForUpdate())
-				check.Enable()
+				go func() {
+					check.SetTitle(lookForUpdate())
+					check.Enable()
+				}()
 			case <-quit.ClickedCh:
 				systray.Quit()
 			}

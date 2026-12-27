@@ -41,6 +41,8 @@ jobs:
         with: { name: setup, path: out }
       - shell: pwsh
         run: ./test/install.ps1 -Setup out/Naqaa-Setup.exe
+      - shell: pwsh
+        run: ./test/window.ps1 -Setup out/Naqaa-Setup.exe
 
   publish:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'

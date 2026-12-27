@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime/debug"
 	"strings"
@@ -57,7 +58,7 @@ func main() {
 		err = fmt.Errorf("unknown option %s", mode)
 	}
 	if err != nil {
-		logTo("naqaa-app.log")
+		logTo(appLog())
 		log.Print(mode, ": ", err)
 		if mode == "" {
 			alert(err.Error())
@@ -72,10 +73,13 @@ func alert(text string) {
 	windows.MessageBox(0, t, c, windows.MB_OK|windows.MB_ICONWARNING|windows.MB_SETFOREGROUND|0x00100000|0x00080000) // right-to-left
 }
 
+// appLog belongs to the window and the tray icon. They run with ordinary
+// rights and may not write next to the log of the service.
+func appLog() string { return filepath.Join(userDir(), "naqaa-app.log") }
+
 // logTo appends to a small log file, starting over once it reaches 1 MB.
-func logTo(name string) {
-	os.MkdirAll(dataDir(), 0o755)
-	p := filepath.Join(dataDir(), name)
+func logTo(p string) {
+	os.MkdirAll(filepath.Dir(p), 0o755)
 	if st, err := os.Stat(p); err == nil && st.Size() > 1<<20 {
 		os.Remove(p)
 	}
@@ -91,7 +95,7 @@ type service struct{}
 
 func (service) Execute(_ []string, req <-chan svc.ChangeRequest, st chan<- svc.Status) (bool, uint32) {
 	st <- svc.Status{State: svc.StartPending, WaitHint: 30000}
-	logTo("naqaa.log")
+	logTo(filepath.Join(dataDir(), "naqaa.log"))
 	exe, err := os.Executable()
 	if err != nil {
 		log.Print(err)
@@ -109,7 +113,7 @@ func (service) Execute(_ []string, req <-chan svc.ChangeRequest, st chan<- svc.S
 		return true, 1
 	}
 	log.Printf("Naqaa %s is running", version)
-	if updated, window := a.Updated(); updated {
+	if restarted, window := a.Updated(); restarted {
 		if window {
 			go launchForUsers("")
 		} else {
@@ -251,8 +255,9 @@ var (
 )
 
 func focusExisting() bool {
+	c, _ := windows.UTF16PtrFromString("webview") // the class go-webview2 gives our window
 	t, _ := windows.UTF16PtrFromString(windowTitle)
-	h, _, _ := findWindow.Call(0, uintptr(unsafe.Pointer(t)))
+	h, _, _ := findWindow.Call(uintptr(unsafe.Pointer(c)), uintptr(unsafe.Pointer(t)))
 	if h == 0 {
 		return false
 	}
@@ -263,16 +268,21 @@ func focusExisting() bool {
 	return true
 }
 
+// spawn starts another copy of the program, which outlives this one.
 func spawn(args ...string) error {
 	exe, err := os.Executable()
-	if err != nil {
-		return err
+	if err == nil {
+		// Not os.StartProcess: on Windows it refuses to start anything
+		// unless it is given all three standard files.
+		c := exec.Command(exe, args...)
+		c.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.DETACHED_PROCESS}
+		if err = c.Start(); err == nil {
+			return c.Process.Release()
+		}
 	}
-	p, err := os.StartProcess(exe, append([]string{exe}, args...), &os.ProcAttr{Sys: &syscall.SysProcAttr{CreationFlags: windows.DETACHED_PROCESS}})
-	if err != nil {
-		return err
-	}
-	return p.Release()
+	logTo(appLog())
+	log.Printf("start %q: %v", args, err)
+	return err
 }
 
 func safeLink(u string) bool {

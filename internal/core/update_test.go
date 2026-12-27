@@ -117,9 +117,6 @@ func TestUpgrade(t *testing.T) {
 	if err := a.upgrade(true, true); err != nil || *n != updateRetries+1 {
 		t.Error("the button must still work", err, *n)
 	}
-	if up, _ := a.Updated(); up {
-		t.Error("still the old version")
-	}
 	a.opt.Version = "1.1.0"
 	if up, window := a.Updated(); !up || !window {
 		t.Error("update not noticed", up, window)
@@ -165,4 +162,21 @@ func TestUpgradeRefusals(t *testing.T) {
 			t.Error("looking must only look", err, a.update, *n)
 		}
 	})
+}
+
+func TestUpdatedAfterFailure(t *testing.T) {
+	a := &App{opt: Options{DataDir: t.TempDir(), Version: "1.0.0"}}
+	if err := writeJSON(a.path("update.json"), updateRecord{Version: "1.1.0", Tries: 1, Window: true, Started: true}); err != nil {
+		t.Fatal(err)
+	}
+	if back, window := a.Updated(); !back || !window || a.update.Error == "" {
+		t.Error("the window must come back and say that the update failed")
+	}
+	if back, _ := a.Updated(); back {
+		t.Error("only the first start brings the window back")
+	}
+	var rec updateRecord
+	if readJSON(a.path("update.json"), &rec) != nil || rec.Tries != 1 {
+		t.Error("the number of tries is lost:", rec)
+	}
 }

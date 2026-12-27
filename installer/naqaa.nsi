@@ -68,8 +68,19 @@ Section
   ${If} ${FileExists} "$INSTDIR\Naqaa.exe"
     nsExec::Exec '"$INSTDIR\Naqaa.exe" --stop-service'
     Pop $0
-    !insertmacro CloseApp
-    Sleep 800
+    ; Windows lets go of the program file a moment after its last process ends.
+    ; Copying too early would fail the whole setup.
+    ${For} $1 1 40
+      !insertmacro CloseApp
+      ClearErrors
+      FileOpen $2 "$INSTDIR\Naqaa.exe" a
+      ${IfNot} ${Errors}
+        FileClose $2
+        ${Break}
+      ${EndIf}
+      Sleep 500
+    ${Next}
+    ClearErrors
   ${EndIf}
   SetOutPath "$INSTDIR"
   File "/oname=Naqaa.exe" "${EXE}"
