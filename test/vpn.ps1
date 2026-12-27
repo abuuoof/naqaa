@@ -83,3 +83,4 @@ Check 'removing Naqaa gives the own way back' ((Way $far) -eq $own)
 Check 'the driver is gone' (-not (Get-CimInstance Win32_SystemDriver -Filter "Name='WireGuard'"))
 Check 'nothing is left in the program folder' (-not (Test-Path "$dir\wireguard.dll"))
 Check 'the internet works afterwards' (Until 20 { Resolves 'github.com' })
+exit 0 # a failed check throws; without this the step ends with the code of the last ping, which got no answer on purpose
