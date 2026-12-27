@@ -10,7 +10,7 @@ function Settings { $p = Get-ItemProperty $inet; "$($p.ProxyEnable)|$($p.ProxySe
 function Check($what, $ok) { if (-not $ok) { Settings; Get-Content "$env:LOCALAPPDATA\Naqaa\naqaa-app.log" -ErrorAction SilentlyContinue; throw "FAILED: $what" }; "ok   $what" }
 function Until($seconds, [scriptblock]$test) { foreach ($i in 1..($seconds * 2)) { if (& $test) { return $true }; Start-Sleep -Milliseconds 500 }; $false }
 function Proc($mode) { Get-CimInstance Win32_Process -Filter "Name='Naqaa.exe'" | Where-Object CommandLine -like "*$mode*" }
-function Kill($mode) { Proc $mode | ForEach-Object { Stop-Process -Id $_.ProcessId -Force } }
+function EndProc($mode) { Proc $mode | ForEach-Object { Stop-Process -Id $_.ProcessId -Force } }
 function Hidden { (Get-ItemProperty $inet).ProxyServer -like 'http=127.0.0.1:*' -and (Get-ItemProperty $inet).ProxyEnable -eq 1 }
 function Browse($url) { # what an ordinary Chrome sees
   $profile_ = Join-Path $env:TEMP ([Guid]::NewGuid())
@@ -36,7 +36,7 @@ Want 1
 Check 'the switch hides the browsers' (Until 150 { Hidden })
 Check 'Chrome comes out of Tor' ((Browse 'https://check.torproject.org/api/ip') -match '"IsTor":true')
 
-Kill '--hide'
+EndProc '--hide'
 Check 'after a crash the tray icon brings it back' (Until 150 { (Proc '--hide') -and (Hidden) })
 Check 'Chrome comes out of Tor again' ((Browse 'https://check.torproject.org/api/ip') -match '"IsTor":true')
 
@@ -46,7 +46,7 @@ Check 'Chrome is back on its own address' ((Browse 'https://check.torproject.org
 
 Want 1
 Check 'it can be switched on again' (Until 150 { Hidden })
-Kill '--tray'; Kill '--hide'
+EndProc '--tray'; EndProc '--hide'
 Check 'without Naqaa nothing goes around the proxy' ((Browse 'https://check.torproject.org/api/ip') -notmatch 'IsTor')
 Start-Process "$dir\uninstall.exe" "/S _?=$dir" -Wait
 Check 'removing Naqaa restores the settings' ((Settings) -eq $before)
