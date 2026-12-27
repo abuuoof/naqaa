@@ -1,0 +1,5 @@
+out/
+*.syso
+assets/extension.zip
+extension/node_modules
+extension/dist/

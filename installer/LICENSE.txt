@@ -1,0 +1,11 @@
+Naqaa
+
+This program is free software under the GNU General Public License, version 3:
+https://www.gnu.org/licenses/gpl-3.0.html
+
+It includes, unmodified unless noted:
+- HaGeZi DNS blocklists, GPL-3.0, https://github.com/hagezi/dns-blocklists
+- AdGuard DNS filter, GPL-3.0, https://github.com/AdguardTeam/AdGuardSDNSFilter
+- AdGuard tswebextension, tsurlfilter, scriptlets, dnr-rulesets, GPL-3.0, https://github.com/AdguardTeam
+- miekg/dns (BSD-3), go-webview2 (MIT), systray (Apache-2.0), golang.org/x (BSD-3)
+- Alexandria and IBM Plex Sans Arabic fonts, SIL OFL 1.1
