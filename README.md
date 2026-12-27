@@ -24,5 +24,8 @@ from here, compare it with the SHA-256 digest that GitHub publishes, and install
 (or when the button is pressed). Whoever can publish a release here can run code on every computer that has
 Naqaa, so protect the GitHub account. Setup files are not signed with a Windows certificate.
 
+## VPN for the whole computer
+`internal/vpn` runs a WireGuard tunnel inside the service, from `.conf` files that the person adds. Every few minutes, on request, or when a server goes silent, it moves to the next one without taking the routes down, so nothing leaves with the real address in between. DNS stays with Naqaa's filter. The home network and other tunnels (such as Tailscale) keep their own routes. Keys are sealed with DPAPI for the service account. `wireguard.sh` fetches the official signed WireGuardNT library and checks its SHA-256. "WireGuard" is a registered trademark of Jason A. Donenfeld; this product is not endorsed by the project.
+
 ## Private browser
 `Naqaa.exe --private` opens Chrome, Edge or Brave with an empty profile whose only way out is a local proxy (`internal/private`) in front of Tor. The proxy applies Naqaa's rules, answers the start page `http://naqaa.localhost/`, and takes a new route every few minutes or on request. Without Tor it is offline; it never connects directly. `tor.sh` fetches the official Tor Expert Bundle and checks its SHA-256. This product is produced independently from the Tor® anonymity software and carries no guarantee from The Tor Project.

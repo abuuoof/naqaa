@@ -457,26 +457,48 @@ pages.privacy = () => {
   main.innerHTML = `<div class="top"><div><h1>الخصوصية وإخفاء IP</h1></div></div>
     <section class="card"><div class="rows" id="hide"></div></section>
     <section class="card"><div class="rows" id="mask"></div></section>
+    <section class="card"><div class="rows" id="vpn"></div><input type="file" accept=".conf" multiple hidden></section>
     <section class="card"><div class="rows" id="track"></div></section>
     <section class="card"><header><h2>وش يخفي ووش ما يخفي</h2></header><div class="rows">
       <div><div class="grow"><b>يخفي عن المواقع</b><span>عنوان IP حقك ومدينتك. يطلع لها عنوان ثاني من دولة ثانية.</span></div></div>
       <div><div class="grow"><b>ما يخفي هويتك إذا سجّلت دخولك</b><span>أي موقع تدخل فيه بحسابك يعرفك، حتى لو تغيّر IP.</span></div></div>
-      <div><div class="grow"><b>شركة الاتصالات تعرف أنك تستخدم Tor</b><span>لكنها ما تشوف المواقع اللي تفتحها منه. القوانين تختلف من بلد لبلد، واستخدامه مسؤوليتك.</span></div></div>
-      <div><div class="grow"><b>الألعاب وأغلب البرامج تبقى على عنوانها العادي</b><span>الإخفاء للمتصفحات، وللبرامج اللي تتبع إعدادات البروكسي في ويندوز.</span></div></div>
+      <div><div class="grow"><b>شركة الاتصالات تعرف أنك تستخدم Tor أو VPN</b><span>لكنها ما تشوف المواقع اللي تفتحها منه. القوانين تختلف من بلد لبلد، واستخدامه مسؤوليتك.</span></div></div>
+      <div><div class="grow"><b>الألعاب وأغلب البرامج يخفيها VPN فقط</b><span>طرق Tor للمتصفحات، وللبرامج اللي تتبع إعدادات البروكسي في ويندوز.</span></div></div>
+      <div><div class="grow"><b>صاحب خادم VPN يشوف عنوانك الحقيقي</b><span>فاختر خدمة تثق فيها. وأول ثواني بعد تشغيل الجهاز تطلع بعنوانك العادي لين يتصل VPN.</span></div></div>
     </div></section>`;
   let mask = null;
+  let vpn = null;
+  // Drawn every two seconds: untouched when nothing changed, so that a click always lands.
+  const put = (id, html) => { const x = $(id); if (x && x.last !== html) { x.innerHTML = html; x.last = html; } };
+  const every = (id, now) => `<div><div class="grow"><b>غيّر IP بنفسه</b></div><div class="seg" role="group" aria-label="مدة تغيير IP">${[[5, 'كل 5 دقائق'], [10, 'كل 10'], [30, 'كل 30'], [0, 'لا تغيّره']].map(([m, t]) => `<button data-${id}="${m}" aria-pressed="${m === now}">${t}</button>`).join('')}</div></div>`;
+  const place = (x) => `<span class="ltr" style="display:inline;color:inherit">${esc(x.ip)}</span>${x.country ? ` من ${esc(country.of(x.country))}` : ''}`;
+  const drawVpn = () => {
+    if (!vpn) return;
+    const v = vpn;
+    const line = v.phase === 'ready' ? ['good', v.ip ? `متصل. جهازك كله يطلع بالعنوان ${place(v)}` : 'متصل. جهازك كله يطلع بعنوان الخادم']
+      : v.phase === 'changing' ? ['', 'جاري تغيير IP…']
+      : v.phase === 'error' ? ['stop', esc(v.error)]
+      : ['warn', 'ما انخفى للحين، جاري الاتصال…'];
+    put('#vpn', `<div><div class="grow"><b>VPN للجهاز كامل</b><span>كل البرامج والألعاب والمتصفحات تطلع بعنوان IP ثاني، وحجب الإعلانات يبقى شغّال. أسرع من Tor، ويحتاج ملف WireGuard من خدمة VPN. كل تغيير للعنوان يقطع التنزيلات والمكالمات لحظة.</span></div>${sw(`data-vpn ${v.servers.length ? '' : 'disabled'}`, v.on, 'VPN للجهاز كامل')}</div>
+      ${v.on ? `<div aria-live="polite"><div class="grow"><p class="tag ${line[0]}">${line[1]}</p></div>${v.phase === 'ready' && v.servers.length > 1 ? '<button id="vnext">غيّر IP الآن</button>' : ''}</div>` : ''}
+      ${v.servers.length > 1 ? every('vm', v.minutes) : ''}
+      ${v.servers.map((n, i) => `<div><div class="grow"><b class="ltr" style="display:inline-block">${esc(n)}</b>${v.on && n === v.server && v.phase === 'ready' ? ' <span class="tag good">الحالي</span>' : ''}</div><button class="small" data-drop="${i}">احذفه</button></div>`).join('')}
+      <div><div class="grow"><b>${v.servers.length ? 'أضف خوادم ثانية' : 'أضف أول خادم'}</b><span>${v.servers.length === 1 ? 'IP يتغيّر بالتنقل بين الخوادم، فأضف خادمين أو أكثر.' : 'مجانًا من Proton VPN: سوّ حساب مجاني، ومن صفحة التنزيلات نزّل ملف WireGuard لكم خادم مجاني، ثم اخترها هنا. أي خدمة WireGuard ثانية تصلح.'}</span></div><button id="proton">افتح Proton</button><button class="main" id="vadd">اختر الملفات</button></div>`);
+  };
+  const askVpn = async () => { vpn = await api('vpn'); drawVpn(); };
+  const setVpn = (el, data, path = 'vpn') => act(el, async () => { try { vpn = await api(path, data); } finally { if ($('#vpn')) { $('#vpn').last = ''; drawVpn(); } } });
   const country = new Intl.DisplayNames(['ar'], { type: 'region' });
   const drawMask = () => {
     if (!mask || !$('#mask')) return;
     const m = mask;
     const off = state.config.noPrivate;
     const line = !m.on ? ['', '']
-      : m.phase === 'ready' ? ['good', `مخفي. تطلع للمواقع بالعنوان <span class="ltr" style="display:inline;color:inherit">${esc(m.ip || 'عنوان من شبكة Tor')}</span>${m.country ? ` من ${esc(country.of(m.country))}` : ''}`]
+      : m.phase === 'ready' ? ['good', m.ip ? `مخفي. تطلع للمواقع بالعنوان ${place(m)}` : 'مخفي. تطلع للمواقع بعنوان من شبكة Tor']
       : m.phase === 'changing' ? ['', 'جاري تغيير IP…']
       : m.phase === 'error' ? ['stop', 'انقطع Tor، ونقاء يحاول يرجّعه. المتصفحات متوقفة لين يرجع، أو أطفئ الإخفاء.']
       : ['warn', m.slow ? 'ما انخفى للحين. الاتصال طوّل، وممكن شبكتك تمنع Tor.' : `ما انخفى للحين، جاري الاتصال… ${m.progress}%`];
-    $('#mask').innerHTML = `<div><div class="grow"><b>إخفاء IP لكل المتصفحات</b><span>كروم وإيدج وغيرها تطلع بعنوان IP ثاني عبر Tor، ويتغيّر كل 10 دقائق. التصفح والفيديو يصيرون أبطأ، وبعض المواقع والبنوك وتطبيقات متجر ويندوز ما تشتغل معه. أطفئه وقت ما تحتاج السرعة.</span></div>${sw(`data-mask ${off ? 'disabled' : ''}`, m.on, 'إخفاء IP لكل المتصفحات')}</div>
-      ${m.on ? `<div aria-live="polite"><div class="grow"><p class="tag ${line[0]}">${line[1]}</p>${state.extension ? '' : '<span>بدون إضافة نقاء، مكالمات الفيديو داخل المتصفح ممكن تكشف عنوانك.</span>'}</div>${m.phase === 'ready' ? '<button id="renew">غيّر IP الآن</button>' : ''}</div>` : ''}`;
+    put('#mask', `<div><div class="grow"><b>إخفاء IP لكل المتصفحات</b><span>كروم وإيدج وغيرها تطلع بعنوان IP ثاني عبر Tor، مجانًا وبدون حساب. التصفح والفيديو يصيرون أبطأ، وبعض المواقع والبنوك وتطبيقات متجر ويندوز ما تشتغل معه. أطفئه وقت ما تحتاج السرعة.</span></div>${sw(`data-mask ${off ? 'disabled' : ''}`, m.on, 'إخفاء IP لكل المتصفحات')}</div>
+      ${m.on ? `<div aria-live="polite"><div class="grow"><p class="tag ${line[0]}">${line[1]}</p>${state.extension ? '' : '<span>بدون إضافة نقاء، مكالمات الفيديو داخل المتصفح ممكن تكشف عنوانك.</span>'}</div>${m.phase === 'ready' ? '<button id="renew">غيّر IP الآن</button>' : ''}</div>${m.phase === 'starting' ? '' : every('mm', m.minutes)}` : ''}`);
   };
   const askMask = async (action = '') => {
     const f = native('nativeHide');
@@ -493,21 +515,46 @@ pages.privacy = () => {
     const how = !x ? 'يحتاج إضافة المتصفح، وهي غير متصلة الآن.' : c.privacy && !x.privacy ? 'يشتغل في المتصفح خلال دقيقة.' : '';
     $('#track').innerHTML = `<div><div class="grow"><b>منع التتبع في متصفحك العادي</b><span>يمنع كوكيز المواقع الخارجية، ويخفي من أي صفحة جيت وعن وش بحثت، ويوقف إعلانات كروم المبنية على اهتماماتك. ما يغيّر IP، وممكن بعض أزرار تسجيل الدخول ما تشتغل معه.</span>${how ? `<span class="${x ? '' : 'err'}">${how}</span>` : ''}</div>${x ? '' : '<button class="small" id="ext">وصّل الإضافة</button>'}${sw('data-privacy', c.privacy, 'منع التتبع')}</div>`;
   };
+  const addFiles = (input) => act(null, async () => {
+    const files = [...input.files];
+    input.value = '';
+    for (const f of files) {
+      if (f.size > 65536) throw new Error(`${f.name}: الملف ما هو ملف WireGuard صحيح`);
+      try {
+        vpn = await api('vpn', { name: f.name, text: await f.text() });
+      } catch (x) {
+        throw new Error(`${f.name}: ${x.message}`);
+      } finally {
+        drawVpn();
+      }
+    }
+    toast(files.length > 1 ? 'انضافت الخوادم' : 'انضاف الخادم');
+  });
   main.onchange = (e) => {
     const d = e.target.dataset;
+    if ('vpn' in d) setVpn(e.target, { on: e.target.checked });
+    if (e.target.type === 'file') addFiles(e.target);
     if ('mask' in d) act(e.target, () => askMask(e.target.checked ? 'on' : 'off'));
     if ('hide' in d) change(e.target, { noPrivate: !e.target.checked });
     if ('privacy' in d) change(e.target, { privacy: e.target.checked });
   };
   main.onclick = (e) => {
     if (e.target.id === 'ext') location.hash = 'browser';
+    const d = e.target.dataset;
+    if (d.vm) setVpn(e.target, { minutes: Number(d.vm) });
+    if (d.mm) act(e.target, () => askMask(`minutes:${d.mm}`));
+    if (d.drop) setVpn(e.target, { remove: vpn.servers[d.drop] });
+    if (e.target.id === 'vnext') setVpn(e.target, {}, 'vpn-next');
+    if (e.target.id === 'vadd') $('input[type=file]', main).click();
+    if (e.target.id === 'proton') visit('https://account.protonvpn.com/downloads');
     if (e.target.id === 'renew') act(e.target, () => askMask('new'));
     if (e.target.id === 'open') act(e.target, () => native('nativePrivate')(), 'جاري فتح المتصفح الخاص');
   };
   draw();
   askMask().catch((e) => toast(String(e.message || e), true));
+  askVpn().catch((e) => toast(String(e.message || e), true));
   const t = setInterval(refresh, 4000);
-  const u = setInterval(() => askMask().catch(() => {}), 2000);
+  const u = setInterval(() => { askMask().catch(() => {}); askVpn().catch(() => {}); }, 2000);
   return { state: draw, leave: () => { clearInterval(t); clearInterval(u); } };
 };
 

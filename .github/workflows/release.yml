@@ -3,7 +3,7 @@
 name: Build
 on:
   push:
-    branches: [main]
+    branches: [main, window-test] # the second is for trying things first
   workflow_dispatch:
 permissions:
   contents: read
@@ -49,6 +49,22 @@ jobs:
       - shell: pwsh
         run: ./test/window.ps1 -Setup out/Naqaa-Setup.exe
 
+  # The VPN, with two WireGuard servers on the same machine.
+  vpn:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod, cache: false }
+      - uses: actions/download-artifact@v4
+        with: { name: setup, path: out }
+      - shell: pwsh
+        run: go build -C test/wgserver -o "$PWD/out/wgserver.exe" .
+      - shell: pwsh
+        run: ./test/vpn.ps1 -Setup out/Naqaa-Setup.exe -Server out/wgserver.exe
+
   # The private browser and the hidden address, over the real Tor network.
   privacy:
     needs: build
@@ -67,7 +83,7 @@ jobs:
 
   publish:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
-    needs: [build, windows, privacy]
+    needs: [build, windows, privacy, vpn]
     runs-on: ubuntu-latest
     permissions:
       contents: write

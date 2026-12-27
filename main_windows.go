@@ -19,6 +19,7 @@ import (
 
 	"naqaa/internal/core"
 	"naqaa/internal/netcfg"
+	"naqaa/internal/vpn"
 )
 
 const serviceName = "Naqaa"
@@ -196,6 +197,7 @@ func wait(s *mgr.Service, want svc.State) error {
 func uninstallService() error {
 	defer netcfg.ClearAppBlocks()
 	forgetUsers()
+	defer vpn.Remove() // after the service has ended
 	defer core.RestoreDNS(dataDir())
 	m, err := mgr.Connect()
 	if err != nil {

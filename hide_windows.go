@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"log"
 	"net/http"
 	"path/filepath"
@@ -272,7 +273,11 @@ func hide(action string) (hideState, error) {
 	if action == "new" {
 		method, path = "POST", "new"
 	}
-	req, err := http.NewRequest(method, "http://"+*addr+"/api/"+path, nil)
+	var data io.Reader
+	if m, ok := strings.CutPrefix(action, "minutes:"); ok {
+		method, path, data = "POST", "minutes", strings.NewReader(`{"minutes":`+m+`}`)
+	}
+	req, err := http.NewRequest(method, "http://"+*addr+"/api/"+path, data)
 	if err != nil {
 		return s, nil
 	}

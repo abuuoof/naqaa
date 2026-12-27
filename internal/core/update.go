@@ -206,7 +206,7 @@ func (a *App) upgrade(asked, install bool) error {
 	defer a.upMu.Unlock()
 	a.mu.Lock()
 	u, rel, window := a.update, a.release, time.Since(a.windowSeen) < windowGone
-	auto := !a.cfg.ManualUpdate
+	auto := !a.cfg.ManualUpdate && !a.vpn.Active() // installing would show the real address for a moment
 	a.mu.Unlock()
 	set := func(f func(*updateInfo)) {
 		a.mu.Lock()

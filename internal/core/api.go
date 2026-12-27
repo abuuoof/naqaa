@@ -70,6 +70,8 @@ func (a *App) serveHTTP() error {
 	get("export", func(*http.Request) (any, error) { return a.public(), nil })
 	get("check", a.apiCheck)
 	get("private", a.apiPrivate)
+	get("vpn", func(*http.Request) (any, error) { return a.vpn.Snapshot(), nil })
+	post("vpn-next", func(*http.Request) (any, error) { a.vpn.Next(); return a.vpn.Snapshot(), nil })
 
 	own := func(path string, f func(*http.Request) (any, error)) { post(path, a.owner(f)) }
 	post("job", func(r *http.Request) (any, error) {
@@ -143,6 +145,28 @@ func (a *App) serveHTTP() error {
 		return a.state(), nil
 	})
 	own("pin", a.apiPIN)
+	own("vpn", func(r *http.Request) (any, error) {
+		var p struct {
+			On      *bool
+			Minutes *int
+			Remove  string
+			Name    string
+			Text    string
+		}
+		err := body(r, &p)
+		switch {
+		case err != nil:
+		case p.On != nil:
+			err = a.vpn.Switch(*p.On)
+		case p.Minutes != nil:
+			err = a.vpn.SetMinutes(*p.Minutes)
+		case p.Remove != "":
+			err = a.vpn.Remove(p.Remove)
+		default:
+			err = a.vpn.Add(p.Name, p.Text)
+		}
+		return a.vpn.Snapshot(), err
+	})
 	own("reset", func(*http.Request) (any, error) {
 		if err := a.change(func(c *Config) error {
 			n := defaults()

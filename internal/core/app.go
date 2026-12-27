@@ -16,6 +16,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -29,6 +30,7 @@ import (
 	"naqaa/internal/filter"
 	"naqaa/internal/netcfg"
 	"naqaa/internal/resolver"
+	"naqaa/internal/vpn"
 )
 
 // Options configures an App.
@@ -60,6 +62,7 @@ type App struct {
 	dns    *resolver.Server
 	stats  *stats
 	jobs   jobs
+	vpn    *vpn.VPN
 	client *http.Client // resolves names through our own upstreams
 	web    *http.Server
 	stop   chan struct{}
@@ -135,6 +138,7 @@ func Start(opt Options) (*App, error) {
 	a.dns = resolver.New(&resolver.Policy{Engine: filter.Build(nil, nil), Pool: resolver.NewPool(nil, nil)})
 	a.dns.OnEvent = a.stats.add
 	a.client = a.newClient()
+	a.vpn = vpn.New(vpn.Options{File: a.path("vpn.dat"), Changed: a.newRoute, DNS: a.ownDNS})
 	a.rebuild()
 
 	if err := a.serveHTTP(); err != nil {
@@ -149,6 +153,7 @@ func Start(opt Options) (*App, error) {
 	}
 	a.mu.Unlock()
 	a.applyNetwork()
+	a.vpn.Resume()
 	a.done.Add(1)
 	go a.loop()
 	return a, nil
@@ -157,6 +162,7 @@ func Start(opt Options) (*App, error) {
 // Stop restores the computer's DNS and shuts down.
 func (a *App) Stop() {
 	close(a.stop)
+	a.vpn.Close()
 	if a.opt.ManageOS {
 		a.netMu.Lock()
 		if err := RestoreDNS(a.opt.DataDir); err != nil {
@@ -378,6 +384,9 @@ func (a *App) localServers() []resolver.Exchanger {
 	ads := a.adapters
 	a.mu.Unlock()
 	var out []resolver.Exchanger
+	if a.vpn.Active() {
+		return out // the provider's own server would learn every name
+	}
 	seen := map[string]bool{}
 	for _, ad := range ads {
 		for _, s := range netcfg.AutoServers(ad) {
@@ -388,6 +397,27 @@ func (a *App) localServers() []resolver.Exchanger {
 		}
 	}
 	return out
+}
+
+// ownDNS keeps the filter working inside the VPN.
+func (a *App) ownDNS() []netip.Addr {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	var out []netip.Addr
+	for _, b := range a.bound {
+		if p, err := netip.ParseAddrPort(b); err == nil {
+			out = append(out, p.Addr())
+		}
+	}
+	return out
+}
+
+// newRoute lets go of connections that began on another way out.
+func (a *App) newRoute() {
+	a.client.CloseIdleConnections()
+	p := *a.dns.Policy()
+	p.Pool = a.pool(a.config())
+	a.dns.SetPolicy(&p, false)
 }
 
 func (a *App) newClient() *http.Client {
