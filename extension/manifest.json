@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "نقاء: حاجب الإعلانات",
   "short_name": "نقاء",
-  "version": "1.0.3",
+  "version": "0.0.0",
   "description": "يحجب إعلانات الصفحات ويوتيوب والنوافذ المنبثقة، ويكمّل برنامج نقاء على جهازك.",
   "minimum_chrome_version": "121",
   "icons": { "16": "icons/16.png", "32": "icons/32.png", "48": "icons/48.png", "128": "icons/128.png" },

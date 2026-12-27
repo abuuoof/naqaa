@@ -26,10 +26,10 @@ BrandingText " "
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "Arabic"
-VIProductVersion "1.0.3.0"
+VIProductVersion "${VERSION}.0"
 VIAddVersionKey "ProductName" "Naqaa"
 VIAddVersionKey "FileDescription" "Naqaa ad blocker setup"
-VIAddVersionKey "FileVersion" "1.0.3"
+VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "LegalCopyright" "GPL-3.0"
 
 Function .onInit
@@ -55,6 +55,14 @@ FunctionEnd
   Pop $0
 !macroend
 
+; Whatever stopped the setup, the service that was here before comes back.
+Function .onInstFailed
+  ${If} ${FileExists} "$INSTDIR\Naqaa.exe"
+    nsExec::Exec '"$INSTDIR\Naqaa.exe" --install-service'
+    Pop $0
+  ${EndIf}
+FunctionEnd
+
 Section
   SetShellVarContext all
   ${If} ${FileExists} "$INSTDIR\Naqaa.exe"
@@ -77,7 +85,7 @@ Section
   CreateShortcut "$DESKTOP\نقاء.lnk" "$INSTDIR\Naqaa.exe"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Run" "Naqaa" '"$INSTDIR\Naqaa.exe" --tray'
   WriteRegStr HKLM "${UNKEY}" "DisplayName" "نقاء"
-  WriteRegStr HKLM "${UNKEY}" "DisplayVersion" "1.0.3"
+  WriteRegStr HKLM "${UNKEY}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKLM "${UNKEY}" "DisplayIcon" "$INSTDIR\Naqaa.exe"
   WriteRegStr HKLM "${UNKEY}" "UninstallString" '"$INSTDIR\uninstall.exe"'
   WriteRegStr HKLM "${UNKEY}" "QuietUninstallString" '"$INSTDIR\uninstall.exe" /S'
@@ -92,6 +100,7 @@ Section "Uninstall"
   !insertmacro CloseApp
   Sleep 800
   Delete "$INSTDIR\Naqaa.exe"
+  Delete "$INSTDIR\Naqaa-update.exe"
   Delete "$INSTDIR\LICENSE.txt"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"

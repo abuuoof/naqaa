@@ -1,3 +1,4 @@
 package main
 
-var version = "1.0.3"
+// The only place that holds the version; build.sh passes it on.
+var version = "1.1.0"

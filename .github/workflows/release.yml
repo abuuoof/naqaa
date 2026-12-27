@@ -1,0 +1,68 @@
+# Tests every push. A version tag (v1.2.3) also publishes the setup file, which
+# is where installed copies find their update.
+name: Build
+on:
+  push:
+    branches: [main]
+    tags: ['v*.*.*']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: The tag must match version.go
+        if: github.ref_type == 'tag'
+        run: grep -qx "var version = \"${GITHUB_REF_NAME#v}\"" version.go
+      - run: sudo apt-get update -q && sudo apt-get install -yq nsis zip
+      - run: ./build.sh
+      - run: go vet ./internal/... && go test ./internal/...
+      - uses: actions/upload-artifact@v4
+        with: { name: setup, path: out/Naqaa-Setup.exe, if-no-files-found: error }
+
+  # Installs, checks and removes the program on a real Windows.
+  windows:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: setup, path: out }
+      - shell: pwsh
+        run: ./test/install.ps1 -Setup out/Naqaa-Setup.exe
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: windows
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: setup, path: out }
+      - env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          notes="notes/${GITHUB_REF_NAME#v}.md"
+          gh release create "$GITHUB_REF_NAME" out/Naqaa-Setup.exe --verify-tag --title "نقاء ${GITHUB_REF_NAME#v}" --notes-file "$notes"
+
+  # Installs a build that calls itself 0.0.1 and waits until it has turned
+  # itself into the version that was just published.
+  update:
+    needs: publish
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod }
+      - uses: actions/download-artifact@v4
+        with: { name: setup, path: out }
+      - shell: pwsh
+        run: ./test/update.ps1 -Setup out/Naqaa-Setup.exe -Want $env:GITHUB_REF_NAME.TrimStart('v')

@@ -163,6 +163,13 @@ function hello() {
   const b = navigator.userAgent.includes('Edg/') ? 'edge' : 'chrome';
   fetch(`${APP}?v=${chrome.runtime.getManifest().version}&b=${b}`).catch(() => {});
 }
+// Naqaa writes a new version into this folder; the browser only reads it again
+// when told to.
+async function renew() {
+  const now = chrome.runtime.getManifest().version;
+  const disk = await fetch(chrome.runtime.getURL('manifest.json'), { cache: 'no-store' }).then((r) => r.json()).catch(() => null);
+  if (disk?.version && disk.version !== now) chrome.runtime.reload();
+}
 chrome.alarms.create('hello', { periodInMinutes: 2 });
-chrome.alarms.onAlarm.addListener(hello);
+chrome.alarms.onAlarm.addListener(() => { hello(); renew(); });
 hello();

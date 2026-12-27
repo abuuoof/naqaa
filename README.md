@@ -12,3 +12,14 @@ System-wide ad and tracker blocker for Windows 10/11 with an Arabic interface.
 
 Build: `./build.sh`. Tests: `go test ./...` and `node test/extension.mjs`.
 Emergency: `Naqaa.exe --restore` as administrator puts the original DNS back.
+
+## Releases and updates
+
+Set the version in `version.go`, write `notes/<version>.md`, push, then push the tag `v<version>`. GitHub Actions
+builds the setup file, installs and removes it on Windows, publishes the release, and checks that an older copy
+updates itself to it.
+
+Installed copies ask the GitHub releases of this repository every six hours. They accept only `Naqaa-Setup.exe`
+from here, compare it with the SHA-256 digest that GitHub publishes, and install it while the window is closed
+(or when the button is pressed). Whoever can publish a release here can run code on every computer that has
+Naqaa, so protect the GitHub account. Setup files are not signed with a Windows certificate.

@@ -41,6 +41,8 @@ type Options struct {
 	Version  string
 	ManageOS bool               // change the network settings of this computer
 	Upstream resolver.Exchanger // replaces all upstreams, for tests
+	Setup    string             // where a new setup file is kept; only administrators may write there
+	Install  func(setup string) error
 }
 
 // Runtime is written to disk so that the window can find the service.
@@ -77,6 +79,11 @@ type App struct {
 	rate      [2]float64
 	extension *extInfo
 	buildMu   sync.Mutex
+
+	upMu       sync.Mutex // one update at a time
+	update     updateInfo
+	release    release
+	windowSeen time.Time
 }
 
 // attempt slows down when Windows or another program keeps undoing our change.
@@ -174,6 +181,7 @@ func (a *App) loop() {
 		case <-save.C:
 			a.stats.save()
 			go a.updateLists(false)
+			go a.upgrade(false, false)
 		}
 	}
 }

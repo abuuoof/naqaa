@@ -189,7 +189,12 @@ func extractExtension() (string, error) {
 		return "", err
 	}
 	os.RemoveAll(dir)
+	var last *zip.File
 	for _, f := range z.File {
+		if f.Name == "manifest.json" {
+			last = f // a browser that sees it can count on all the rest
+			continue
+		}
 		if !filepath.IsLocal(filepath.FromSlash(f.Name)) || f.FileInfo().IsDir() {
 			continue
 		}
@@ -200,6 +205,12 @@ func extractExtension() (string, error) {
 		if err := extractFile(f, p); err != nil {
 			return "", err
 		}
+	}
+	if last == nil {
+		return "", errors.New("the extension is incomplete")
+	}
+	if err := extractFile(last, filepath.Join(dir, last.Name)); err != nil {
+		return "", err
 	}
 	return dir, os.WriteFile(mark, []byte(version), 0o644)
 }

@@ -3,6 +3,9 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"log"
+	"os"
+	"path/filepath"
 	"time"
 
 	"fyne.io/systray"
@@ -12,8 +15,21 @@ func runTray() error {
 	if !single("NaqaaTray") {
 		return nil
 	}
+	renewExtension()
 	systray.Run(trayReady, nil)
 	return nil
+}
+
+// renewExtension keeps the extension folder at our own version once the person
+// has started to use it. The extension notices and reloads itself.
+func renewExtension() {
+	if _, err := os.Stat(filepath.Join(userDir(), "extension", "manifest.json")); err != nil {
+		return
+	}
+	if _, err := extractExtension(); err != nil {
+		logTo("naqaa-app.log")
+		log.Print("extension: ", err)
+	}
 }
 
 func trayReady() {
