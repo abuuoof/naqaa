@@ -108,7 +108,10 @@ func main() {
 	var ttl byte
 	fmt.Sscan(os.Args[4], &ttl)
 	server, client := key(), key()
-	d := device.NewDevice(&echo{make(chan []byte, 64), make(chan tun.Event, 1), ttl}, conn.NewDefaultBind(), device.NewLogger(device.LogLevelVerbose, name+": "))
+	// Not NewDefaultBind: on Windows its socket stops receiving for good once a
+	// client's port closes ("connection reset"), which happens whenever Naqaa
+	// switches off or crashes. Go's own sockets ignore that.
+	d := device.NewDevice(&echo{make(chan []byte, 64), make(chan tun.Event, 1), ttl}, conn.NewStdNetBind(), device.NewLogger(device.LogLevelVerbose, name+": "))
 	err := d.IpcSet(fmt.Sprintf("private_key=%s\nlisten_port=%s\npublic_key=%s\nallowed_ip=0.0.0.0/0\nallowed_ip=::/0\n",
 		hex.EncodeToString(server.Bytes()), port, hex.EncodeToString(client.PublicKey().Bytes())))
 	if err == nil {
