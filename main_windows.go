@@ -111,6 +111,7 @@ func (service) Execute(_ []string, req <-chan svc.ChangeRequest, st chan<- svc.S
 		Lists: listFiles, UI: uiFS(), Notes: noteFiles, Version: version, ManageOS: true,
 		// Program Files, because ordinary programs cannot touch a file there.
 		Setup: filepath.Join(filepath.Dir(exe), "Naqaa-update.exe"), Install: runSetup,
+		Cover: phoneCover,
 	})
 	if err != nil {
 		log.Print("start: ", err)

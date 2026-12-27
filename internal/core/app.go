@@ -46,6 +46,7 @@ type Options struct {
 	Upstream resolver.Exchanger // replaces all upstreams, for tests
 	Setup    string             // where a new setup file is kept; only administrators may write there
 	Install  func(setup string) error
+	Cover    func(dir string) (Cover, error) // starts a connection that hides the address of the phones; nil if there is none
 }
 
 // Runtime is written to disk so that the window can find the service.
@@ -94,7 +95,9 @@ type App struct {
 	update     updateInfo
 	release    release
 	windowSeen time.Time
-	hideSeen   time.Time // the last sign of the process that hides the address of all browsers
+	ph         phones
+
+	hideSeen time.Time // the last sign of the process that hides the address of all browsers
 }
 
 // attempt slows down when Windows or another program keeps undoing our change.
@@ -156,6 +159,9 @@ func Start(opt Options) (*App, error) {
 	a.vpn.Resume()
 	a.done.Add(1)
 	go a.loop()
+	if a.config().Phones {
+		go a.startPhoneLink()
+	}
 	return a, nil
 }
 
@@ -163,6 +169,7 @@ func Start(opt Options) (*App, error) {
 func (a *App) Stop() {
 	close(a.stop)
 	a.vpn.Close()
+	a.stopPhoneLink()
 	if a.opt.ManageOS {
 		a.netMu.Lock()
 		if err := RestoreDNS(a.opt.DataDir); err != nil {

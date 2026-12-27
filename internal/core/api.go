@@ -167,10 +167,11 @@ func (a *App) serveHTTP() error {
 		}
 		return a.vpn.Snapshot(), err
 	})
+	a.phoneRoutes(get, own)
 	own("reset", func(*http.Request) (any, error) {
 		if err := a.change(func(c *Config) error {
 			n := defaults()
-			n.Apps, n.PIN = c.Apps, c.PIN
+			n.Apps, n.PIN, n.Phones = c.Apps, c.PIN, c.Phones
 			*c = n
 			return nil
 		}); err != nil {
@@ -205,7 +206,8 @@ func (a *App) serveHTTP() error {
 		n.fill()
 		if err := a.change(func(c *Config) error {
 			n.PIN = c.PIN
-			n.Apps = c.Apps // firewall rules belong to this computer
+			n.Apps = c.Apps     // firewall rules belong to this computer
+			n.Phones = c.Phones // and so does the link to the phones
 			if err := validate(&n); err != nil {
 				return err
 			}

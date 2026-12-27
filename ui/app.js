@@ -1,4 +1,5 @@
 import { startFlow } from './flow.js';
+import { phonesPage } from './phones.js';
 
 // ---- helpers
 
@@ -559,6 +560,8 @@ pages.privacy = () => {
 };
 
 let netTab = 'ping';
+pages.phones = () => phonesPage({ main, $, $$, esc, n, api, act, ask, sw, toast, visit, state: () => state });
+
 pages.net = () => {
   main.innerHTML = `<div class="top"><div><h1>الاتصال والبنق</h1></div>
     <div class="seg" role="group" aria-label="الأداة">${[['ping', 'البنق'], ['speed', 'السرعة'], ['dns', 'مقارنة DNS'], ['apps', 'البرامج المتصلة'], ['diag', 'فحص وإصلاح']].map(([k, v]) => `<button data-tab="${k}" aria-pressed="${k === netTab}">${v}</button>`).join('')}</div></div><div id="tool"></div>`;

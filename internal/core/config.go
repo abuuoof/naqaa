@@ -37,6 +37,8 @@ type Config struct {
 	NoPrivate bool `json:"noPrivate"` // the private browser is switched off
 	Privacy   bool `json:"privacy"`   // the extension also hides traces that sites could follow
 
+	Phones bool `json:"phones"` // phones may use this computer as their way to the internet
+
 	ManualUpdate bool `json:"manualUpdate"` // new versions wait for the person
 }
 

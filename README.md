@@ -7,6 +7,7 @@ System-wide ad and tracker blocker for Windows 10/11 with an Arabic interface.
 - `internal/netcfg` Windows network settings, ICMP, connections, firewall
 - `internal/core` service logic, measurements, local API
 - `ui/` interface, shown in WebView2
+- `internal/phone` the link to the owner's phones: a Tailscale exit node inside the service, with a log per phone
 - `extension/` Manifest V3 browser extension on AdGuard's engine
 - `installer/` NSIS setup
 
