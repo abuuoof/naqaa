@@ -127,7 +127,8 @@ func runWindow() error {
 		}
 		return shell("open", p, "")
 	})
-	v.Bind("nativeBrowser", openExtensionsPage)
+	v.Bind("nativeBrowser", openBrowser)
+	v.Bind("nativeGuide", func(on bool) { v.Dispatch(func() { guide(v, on, int(dpi)) }) })
 	v.Bind("nativeWinAds", winAdsState)
 	v.Bind("nativeWinAdsSet", setWinAds)
 	v.Bind("nativeSave", saveSettings)
@@ -161,17 +162,50 @@ func browserPath(exe string) string {
 	return ""
 }
 
-// openExtensionsPage opens the extensions page of the chosen browser.
-func openExtensionsPage(id string) error {
-	b, ok := map[string][2]string{"chrome": {"chrome.exe", "chrome://extensions"}, "edge": {"msedge.exe", "edge://extensions"}, "brave": {"brave.exe", "brave://extensions"}}[id]
+// openBrowser opens an empty window of the chosen browser. Browsers refuse to
+// open their extensions page for another program, so the person pastes it.
+func openBrowser(id string) error {
+	exe, ok := map[string]string{"chrome": "chrome.exe", "edge": "msedge.exe", "brave": "brave.exe"}[id]
 	if !ok {
 		return errors.New("unknown browser")
 	}
-	p := browserPath(b[0])
+	p := browserPath(exe)
 	if p == "" {
 		return errors.New("ما لقينا هذا المتصفح على جهازك")
 	}
-	return shell("open", p, b[1])
+	return shell("open", p, "--new-window")
+}
+
+var (
+	setWindowPos  = user32.NewProc("SetWindowPos")
+	getWindowRect = user32.NewProc("GetWindowRect")
+	beforeGuide   windows.Rect
+)
+
+// guide turns the window into a narrow strip above the browser, so that the
+// steps stay in sight, and back.
+func guide(v webview2.WebView, on bool, dpi int) {
+	h := uintptr(v.Window())
+	place := func(after uintptr, r windows.Rect) {
+		setWindowPos.Call(h, after, uintptr(r.Left), uintptr(r.Top), uintptr(r.Right-r.Left), uintptr(r.Bottom-r.Top), 0x0040) // SWP_SHOWWINDOW
+	}
+	if on {
+		if beforeGuide.Right != 0 {
+			return
+		}
+		getWindowRect.Call(h, uintptr(unsafe.Pointer(&beforeGuide)))
+		v.SetSize(360*dpi/96, 480*dpi/96, webview2.HintMin)
+		sw, _, _ := getSystemMetrics.Call(0)
+		w, t := int32(400*dpi/96), int32(140*dpi/96)
+		place(^uintptr(0), windows.Rect{Left: int32(sw) - w - 24, Top: t, Right: int32(sw) - 24, Bottom: t + int32(600*dpi/96)}) // HWND_TOPMOST
+		return
+	}
+	if beforeGuide.Right == 0 {
+		return
+	}
+	place(^uintptr(1), beforeGuide) // HWND_NOTOPMOST
+	v.SetSize(900*dpi/96, 600*dpi/96, webview2.HintMin)
+	beforeGuide = windows.Rect{}
 }
 
 // extractExtension unpacks the browser extension to a folder the user owns:

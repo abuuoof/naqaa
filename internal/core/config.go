@@ -32,6 +32,8 @@ type Config struct {
 
 	Hours Hours `json:"hours"` // when the services are locked
 
+	PIN string `json:"pin,omitempty"` // salt and hash, never the PIN itself
+
 	ManualUpdate bool `json:"manualUpdate"` // new versions wait for the person
 }
 

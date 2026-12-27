@@ -240,7 +240,7 @@ func (a *App) upgrade(asked, install bool) error {
 			os.Remove(a.opt.Setup)
 		}
 	}
-	if rel.version == "" || a.opt.Install == nil || asked && !install && !auto {
+	if rel.version == "" || a.opt.Install == nil || asked && !install {
 		return nil
 	}
 	var rec updateRecord
@@ -261,7 +261,7 @@ func (a *App) upgrade(asked, install bool) error {
 		}
 		set(func(u *updateInfo) { u.Ready = true })
 	}
-	if !install && (asked || window) {
+	if !install && window {
 		return nil
 	}
 	if fileSum(a.opt.Setup) != rel.sum { // nobody may swap it in between

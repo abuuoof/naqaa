@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"net/http"
 	"os"
 	"path/filepath"
 	"time"
@@ -32,6 +33,33 @@ func renewExtension() {
 	}
 }
 
+// lookForUpdate asks for a new version. If one is known already it installs it.
+func lookForUpdate() string {
+	rt, ok := connect(0)
+	if !ok {
+		return "الخدمة متوقفة، افتح نقاء"
+	}
+	var s struct{ Update struct{ Latest string } }
+	read := func(r *http.Response, err error) bool {
+		if err != nil {
+			return false
+		}
+		defer r.Body.Close()
+		return json.NewDecoder(r.Body).Decode(&s) == nil
+	}
+	if read(call(rt, "GET", "state", nil)) && s.Update.Latest != "" {
+		go call(rt, "POST", "upgrade", map[string]bool{"install": true})
+		return "جاري التحديث…"
+	}
+	if !read(call(rt, "POST", "upgrade", map[string]bool{"install": false})) {
+		return "ما قدرنا نتحقق، جرّب بعد شوي"
+	}
+	if s.Update.Latest != "" {
+		return "حدّث إلى " + s.Update.Latest
+	}
+	return "عندك آخر نسخة " + version
+}
+
 func trayReady() {
 	systray.SetIcon(iconOff)
 	systray.SetTooltip("نقاء")
@@ -44,6 +72,7 @@ func trayReady() {
 	resume := systray.AddMenuItem("كمّل الحجب", "")
 	resume.Hide()
 	systray.AddSeparator()
+	check := systray.AddMenuItem("تحقق من التحديثات", "نسختك "+version)
 	quit := systray.AddMenuItem("أخفِ الأيقونة (الحماية تبقى)", "")
 
 	systray.SetOnTapped(func() { spawn() })
@@ -52,6 +81,8 @@ func trayReady() {
 		if rt, ok := connect(0); ok {
 			if r, err := call(rt, "POST", path, body); err == nil {
 				r.Body.Close()
+			} else {
+				spawn() // the window asks for the PIN or says what is wrong
 			}
 		}
 		select {
@@ -70,6 +101,10 @@ func trayReady() {
 				do("pause", map[string]int{"minutes": 60})
 			case <-resume.ClickedCh:
 				do("protection", map[string]bool{"on": true})
+			case <-check.ClickedCh:
+				check.Disable()
+				check.SetTitle(lookForUpdate())
+				check.Enable()
 			case <-quit.ClickedCh:
 				systray.Quit()
 			}

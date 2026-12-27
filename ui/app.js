@@ -25,11 +25,45 @@ async function api(path, data) {
   } catch {
     throw new Error('الخدمة ما ترد. انتظر لحظات، وإذا طوّلت أغلق نقاء وافتحه من جديد.');
   }
+  if (r.status === 423) {
+    if (!(await enterPin())) throw new Error('هذا التغيير يحتاج الرقم السري');
+    return api(path, data);
+  }
   if (r.status === 403) throw new Error('انتهت الجلسة. أغلق نقاء وافتحه من جديد.');
   const v = await r.json();
   if (!r.ok) throw new Error(v.error);
   return v;
 }
+
+// A question in the middle of the window. Resolves to false when cancelled.
+function ask({ title, text = '', ok, pin = false, check }) {
+  const d = $('#ask');
+  const [input, error] = [$('input', d), $('.err', d)];
+  $('h2', d).textContent = title;
+  $('p.soft', d).textContent = text;
+  $('.main', d).textContent = ok;
+  input.hidden = !pin;
+  input.value = error.textContent = '';
+  d.showModal();
+  if (pin) input.focus();
+  return new Promise((resolve) => {
+    $('form', d).onsubmit = async (e) => {
+      e.preventDefault();
+      if (!e.submitter?.value) return d.close();
+      try {
+        const v = check ? await check(input.value) : true;
+        resolve(v);
+        d.close();
+      } catch (x) {
+        error.textContent = x.message;
+        input.select();
+      }
+    };
+    d.onclose = () => resolve(false);
+  });
+}
+
+const enterPin = () => ask({ title: 'الرقم السري', text: 'الإعدادات مقفلة على هذا الجهاز.', ok: 'افتح', pin: true, check: async (pin) => { setState(await api('unlock', { pin })); return true; } });
 
 // Runs an action from a control: disables it meanwhile, and shows what failed.
 async function act(el, f, done) {
@@ -66,20 +100,23 @@ function setState(s) {
   page?.state?.();
 }
 
-// A new version that waits because this window is open.
+// The button in the sidebar looks for a new version, or installs the one found.
 function offer() {
   const u = state.update;
-  $('#new').hidden = !u.ready;
-  $('#new').textContent = `حدّث إلى ${u.latest}`;
+  const b = $('#new');
+  b.classList.toggle('ready', !!u.latest);
+  b.textContent = u.latest ? `حدّث إلى ${u.latest}` : 'تحقق من التحديثات';
 }
 
 async function upgrade(el, install) {
+  toast(install ? 'جاري تنزيل التحديث وفحصه…' : 'جاري التحقق…');
   const s = await act(el, () => api('upgrade', { install }), install ? 'جاري التحديث. نقاء ينغلق ويفتح من جديد لحاله.' : '');
   if (!s) return;
   setState(s);
-  if (!install && !s.update.latest) toast('عندك آخر نسخة');
+  if (!install && !s.update.latest) toast(`عندك آخر نسخة، ${s.version}`);
+  if (!install && s.update.latest) toast(`لقينا النسخة ${s.update.latest}. اضغط «حدّث» لتركيبها`);
 }
-$('#new').onclick = (e) => upgrade(e.target, true);
+$('#new').onclick = (e) => upgrade(e.target, !!state.update.latest);
 
 async function change(el, data, done) {
   const s = await act(el, () => api('config', data), done);
@@ -152,13 +189,16 @@ pages.home = () => {
       <section class="card"><header><h2>أكثر ما انحجب</h2></header><ul class="bars" id="top"></ul></section>
       <section class="card"><header><h2>مين حجبها</h2></header><ul class="bars" id="src"></ul></section>
     </div>`;
+  let winAds = false;
   const notices = () => {
     const list = [];
     if (localStorage.seen !== state.version) list.push(['seen', state.version, `هذي النسخة ${state.version} من نقاء`, 'about', 'شوف الجديد']);
     if (!state.extension && localStorage.noExtension !== '1') list.push(['noExtension', '1', 'إضافة المتصفح غير متصلة، وبدونها إعلانات يوتيوب ما تنحجب', 'browser', 'وصّلها']);
+    if (winAds && localStorage.noWinAds !== '1') list.push(['noWinAds', '1', 'ويندوز نفسه للحين يعرض إعلانات', 'windows', 'طفّها']);
     $('#notices').innerHTML = list.map(([k, v, t, to, b]) => `<div class="notice"><p>${esc(t)}</p><button class="small" data-go="${to}">${b}</button><button class="small" data-hide="${k}" data-value="${esc(v)}">إخفاء</button></div>`).join('');
   };
   notices();
+  native('nativeWinAds')?.().then((l) => { winAds = l.some((a) => !a.off); if ($('#notices')) notices(); }).catch(() => {});
   const flow = startFlow($('canvas', main));
   let days = 1;
   let mode = '';
@@ -299,10 +339,12 @@ pages.lists = () => {
       ${l.error ? `<span class="err">${esc(l.error)}</span>` : ''}<span class="num">${l.on && l.rules ? `${n(l.rules)} قاعدة${l.updated.startsWith('0001') ? '، النسخة المرفقة مع البرنامج' : `، آخر تحديث ${new Date(l.updated).toLocaleString('ar-AE-u-nu-latn', { dateStyle: 'medium', timeStyle: 'short' })}`}` : l.on && !l.error ? 'جاري التنزيل…' : ''}</span></div>
       ${l.custom ? `<button class="small" data-del="${l.id}">احذف</button>` : ''}${sw(`data-list="${l.id}"`, l.on, l.name)}</div>`;
   main.innerHTML = `
-    <div class="top"><div><h1>القوائم والقواعد</h1><p>القوائم تتحدث لحالها كل يوم. إذا تعطّل موقع بسبب الحجب، اسمح له من هنا.</p></div><button id="update">حدّث الآن</button></div>
+    <div class="top"><div><h1>القوائم والقواعد</h1><p>القوائم تتحدث لحالها كل يوم. إذا تعطّل موقع بسبب الحجب، اسمح له من هنا.</p></div><button id="update">حدّث القوائم</button></div>
     <div class="two" style="align-items:start">
       <section class="card"><header><h2>قوائم الحجب</h2></header><div class="rows" id="builtin"></div></section>
       <div>
+        <section class="card"><header><h2>هل هذا العنوان محجوب؟</h2></header>
+          <form class="line" id="check"><input type="text" class="ltr" placeholder="example.com" aria-label="عنوان للفحص" required><button>افحص</button></form><div class="rows" id="verdict" style="margin-top:14px" hidden></div></section>
         <section class="card"><header><h2>قواعدك</h2></header>
           <form class="line" id="add"><input type="text" class="ltr" placeholder="example.com" aria-label="النطاق" required><button value="block">احجب</button><button value="allow">اسمح</button></form>
           <div class="rows" id="mine" style="margin-top:14px"></div></section>
@@ -322,12 +364,21 @@ pages.lists = () => {
   main.onsubmit = async (e) => {
     e.preventDefault();
     const input = $('input', e.target);
+    if (e.target.id === 'check') {
+      const v = await act(e.submitter, () => api(`check?host=${encodeURIComponent(input.value.trim())}`));
+      if (!v) return;
+      const why = v.source ? `${v.blocked ? 'حجبته' : 'سمحت به'} ${v.source === 'user' ? 'قاعدتك' : `قائمة «${listName(v.source)}»`}${v.rule && v.rule !== v.host ? `، بسبب ${v.rule}` : ''}` : 'ما هو في أي قائمة';
+      $('#verdict').hidden = false;
+      $('#verdict').innerHTML = `<div><div class="grow"><b class="ltr" style="display:block;text-align:right">${esc(v.host)}</b><span>${esc(why)}</span></div><span class="tag ${v.blocked ? 'stop' : 'good'}">${v.blocked ? 'محجوب' : 'مفتوح'}</span><button type="button" class="small" data-flip="${esc(v.host)}" data-to="${v.blocked ? 'allow' : 'block'}">${v.blocked ? 'اسمح' : 'احجب'}</button></div>`;
+      return;
+    }
     if (e.target.id === 'add') { if (await rule(input.value, e.submitter?.value || 'block', e.submitter)) input.value = ''; return; }
     const s = await act(e.submitter, () => api('custom', { url: input.value }), 'انضافت القائمة');
     if (s) { input.value = ''; setState(s); }
   };
   main.onclick = async (e) => {
     const b = e.target.closest('button');
+    if (b?.dataset.flip && (await rule(b.dataset.flip, b.dataset.to, b))) $('#check').requestSubmit();
     if (b?.dataset.rule) rule(b.dataset.rule, 'remove', b);
     if (b?.dataset.del) { const s = await act(b, () => api('custom', { remove: b.dataset.del }), 'انحذفت القائمة'); if (s) setState(s); }
     if (b?.id === 'update') { await act(b, () => api('update', {}), 'كل القوائم محدّثة'); refresh(); }
@@ -338,37 +389,68 @@ pages.lists = () => {
 };
 
 pages.browser = () => {
+  const names = { chrome: 'كروم', edge: 'إيدج', brave: 'بريف' };
   let browser = 'chrome';
   let folder = '';
-  const names = { chrome: 'كروم', edge: 'إيدج', brave: 'بريف' };
+  let step = 0; // 0: not started, 1 to 3, 4: connected
+  let since = 0;
   main.innerHTML = `
     <div class="top"><div><h1>كروم والمتصفحات</h1><p>الحجب شغّال في كل المتصفحات من الآن. الإضافة تكمّله: تحجب إعلانات يوتيوب والإعلانات اللي تجي من نفس الموقع، وتشيل الفراغات مكانها.</p></div></div>
-    <section class="card" id="ext"></section>
-    <section class="card"><header><h2>ركّب الإضافة</h2><div class="seg" role="group" aria-label="المتصفح">${Object.entries(names).map(([k, v]) => `<button data-b="${k}">${v}</button>`).join('')}</div></header>
-      <ol class="steps" style="padding:0">
-        <li><b>افتح صفحة الإضافات</b><p>إذا ما فتحت لحالها، انسخ العنوان والصقه في المتصفح: <code id="addr"></code></p><div class="acts"><button class="main" id="open">افتحها</button></div></li>
-        <li><b>فعّل «وضع مطوّر البرامج»</b><p>المفتاح في زاوية الصفحة فوق.</p></li>
-        <li><b>اضغط «تحميل إضافة غير مضغوطة»</b><p>واختر هذا المجلد: <code id="path">…</code></p><div class="acts"><button id="copy">انسخ المسار</button><button id="show">افتح المجلد</button></div></li>
-        <li><b>ثبّت أيقونة نقاء</b><p>من علامة القطعة بجانب شريط العنوان، عشان توقف الحجب لموقع معيّن بضغطة.</p></li>
-      </ol></section>`;
+    <section class="card rest" id="ext"></section>
+    <section class="card" id="wizard"></section>`;
+  const copy = (t) => navigator.clipboard.writeText(t);
+  const steps = [
+    () => ({ title: 'الصق العنوان في المتصفح', text: `انفتح ${names[browser]} وانتسخ العنوان. اضغط على شريط العنوان، ثم <kbd>Ctrl+V</kbd> ثم <kbd>Enter</kbd>.`, next: 'انفتحت صفحة الإضافات', again: 'انسخ العنوان من جديد', copy: `${browser}://extensions` }),
+    () => ({ title: 'شغّل «وضع مطوّر البرامج»', text: 'المفتاح فوق في زاوية صفحة الإضافات. خلّه شغّالًا دائمًا، لأن المتصفح يوقف الإضافة بدونه.', next: 'شغّلته' }),
+    () => ({ title: 'اضغط «تحميل إضافة غير مضغوطة»', text: 'مكان الإضافة انتسخ. الصقه بـ <kbd>Ctrl+V</kbd> في خانة المجلد تحت، ثم اضغط «اختيار مجلد».', again: 'انسخ المكان من جديد', copy: folder }),
+  ];
+  const guide = (on) => { document.body.classList.toggle('guide', on); native('nativeGuide')?.(on); };
+  const go = async (to) => {
+    step = to;
+    const c = steps[to - 1]?.().copy;
+    if (c) await copy(c);
+    draw();
+  };
   const draw = () => {
     const x = state.extension;
-    $('#ext').innerHTML = x ? `<span class="tag good">الإضافة شغّالة في ${names[x.browser] || 'المتصفح'}، النسخة ${esc(x.version)}</span>` : '<span class="tag warn">الإضافة ما تركّبت للحين، فإعلانات يوتيوب بتطلع</span>';
-    $$('[data-b]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.b === browser));
-    $('#addr').textContent = `${browser}://extensions`;
+    if (step && step < 4 && x && new Date(x.seen).getTime() > since) {
+      step = 4;
+      guide(false);
+      localStorage.removeItem('noExtension');
+    }
+    $('#ext').innerHTML = x ? `<span class="tag good">الإضافة شغّالة في ${names[x.browser] || 'المتصفح'}، النسخة ${esc(x.version)}</span>` : '<span class="tag warn">الإضافة غير متصلة، فإعلانات يوتيوب بتطلع</span>';
+    const pick = `<div class="seg" role="group" aria-label="المتصفح">${Object.entries(names).map(([k, v]) => `<button data-b="${k}" aria-pressed="${k === browser}">${v}</button>`).join('')}</div>`;
+    if (step === 0) {
+      $('#wizard').innerHTML = `<header><h2>${x ? 'ركّبها في متصفح ثاني' : 'ركّب الإضافة'}</h2>${pick}</header><div class="now-step"><p>ثلاث خطوات قصيرة. نقاء ينسخ لك كل شي، ويبقى فوق المتصفح يوريك وش تسوي، ويعرف لحاله إذا خلصت.</p><button class="main" id="start" ${folder ? '' : 'disabled'}>ابدأ</button></div>`;
+    } else if (step === 4) {
+      $('#wizard').innerHTML = '<div class="now-step"><b>الإضافة اشتغلت</b><p>إذا كان يوتيوب مفتوحًا، حدّث صفحته. وتقدر تثبّت أيقونة نقاء من علامة القطعة بجانب شريط العنوان.</p><button id="again">تمام</button></div>';
+    } else if ($('#wizard').dataset.step !== String(step)) {
+      const s = steps[step - 1]();
+      $('#wizard').innerHTML = `<div class="now-step" aria-live="polite"><div class="dots" role="img" aria-label="الخطوة ${step} من 3">${[1, 2, 3].map((i) => `<i class="${i <= step ? 'on' : ''}"></i>`).join('')}</div><b>${s.title}</b><p>${s.text}</p>${s.copy ? `<code>${esc(s.copy)}</code>` : ''}
+        <div class="links">${s.next ? `<button class="main" id="next">${s.next}</button>` : '<span class="tag">ننتظر الإضافة…</span>'}${s.again ? `<button id="copy">${s.again}</button>` : ''}<button id="stop">إلغاء</button></div></div>`;
+    }
+    $('#wizard').dataset.step = step;
   };
-  native('nativeExtension')?.().then((p) => { folder = p; if ($('#path')) $('#path').textContent = p; }).catch((e) => toast(String(e.message || e), true));
+  const prepare = native('nativeExtension');
+  if (prepare) prepare().then((p) => { folder = p; if ($('#wizard')) draw(); }).catch((e) => toast(String(e.message || e), true));
   main.onclick = async (e) => {
     const b = e.target.closest('button');
     if (!b) return;
     if (b.dataset.b) { browser = b.dataset.b; draw(); }
-    if (b.id === 'copy') { await navigator.clipboard.writeText(folder); toast('انتسخ المسار'); }
-    if (b.id === 'open') act(b, () => native('nativeBrowser')?.(browser));
-    if (b.id === 'show') act(b, () => native('nativeExtensionFolder')?.());
+    if (b.id === 'start') {
+      const ok = await act(b, async () => { await native('nativeBrowser')(browser); return true; });
+      if (!ok) return;
+      since = Date.now();
+      guide(true);
+      await go(1);
+    }
+    if (b.id === 'next') await go(step + 1);
+    if (b.id === 'copy') { await copy(steps[step - 1]().copy); toast('انتسخ'); }
+    if (b.id === 'stop' || b.id === 'again') { step = 0; guide(false); draw(); }
   };
   draw();
-  const t = setInterval(refresh, 3000);
-  return { state: draw, leave: () => clearInterval(t) };
+  const t = setInterval(refresh, 2000);
+  return { state: draw, leave: () => { clearInterval(t); if (step && step < 4) guide(false); } };
 };
 
 let netTab = 'ping';
@@ -376,13 +458,14 @@ pages.net = () => {
   main.innerHTML = `<div class="top"><div><h1>الاتصال والبنق</h1></div>
     <div class="seg" role="group" aria-label="الأداة">${[['ping', 'البنق'], ['speed', 'السرعة'], ['dns', 'مقارنة DNS'], ['apps', 'البرامج المتصلة'], ['diag', 'فحص وإصلاح']].map(([k, v]) => `<button data-tab="${k}" aria-pressed="${k === netTab}">${v}</button>`).join('')}</div></div><div id="tool"></div>`;
   const tool = $('#tool');
+  const tab = netTab; // it has already changed when this page is left
   let leave = null;
   main.onclick = (e) => {
     const t = e.target.closest('[data-tab]')?.dataset.tab;
     if (t && t !== netTab) { netTab = t; route(true); }
   };
   leave = tools[netTab](tool);
-  return { leave: () => { leave?.(); if (['ping', 'speed'].includes(netTab)) api('job', { kind: netTab, stop: true }).catch(() => {}); }, state: () => {} };
+  return { leave: () => { leave?.(); if (['ping', 'speed'].includes(tab)) api('job', { kind: tab, stop: true }).catch(() => {}); }, state: () => {} };
 };
 
 const tools = {
@@ -678,6 +761,8 @@ pages.settings = () => {
       <form class="line" id="own" style="margin-top:14px"><input type="text" class="ltr" placeholder="https://dns.example/dns-query" aria-label="خادم مخصص"><button>استخدم خادمي</button></form></section>
     <section class="card"><div class="rows" id="opts"></div></section>
     <section class="card"><div class="rows">
+      <div id="pin"></div>
+      <div><div class="grow"><b>رجّع الإعدادات الأصلية</b><span>قوائمك وقواعدك وخوادم DNS ترجع مثل أول تثبيت. الأرقام والرقم السري يبقون</span></div><button id="reset">رجّعها</button></div>
       <div><div class="grow"><b>انقل إعداداتك</b><span>احفظ قواعدك واختياراتك في ملف، أو رجّعها على جهاز ثاني</span></div><button id="save">احفظ</button><button id="load">استرجع</button><input type="file" accept=".json" hidden></div>
     </div></section>`;
   const draw = () => {
@@ -686,6 +771,7 @@ pages.settings = () => {
       const lat = state.latency[p.id === 'custom' ? 'DNS مخصص' : p.name];
       return `<label><input type="checkbox" data-up="${p.id}" ${c.upstreams.includes(p.id) ? 'checked' : ''}><b>${esc(p.name)}</b><small class="soft num ltr">${lat > 0 ? `${ms(lat)} ms` : lat < 0 ? 'ما يرد' : ''}</small><span>${esc(p.note)}</span></label>`;
     }).join('');
+    $('#pin').innerHTML = `<div class="grow"><b>الرقم السري</b><span>${state.pin ? 'أي تغيير أو إيقاف للحماية يطلب الرقم' : 'امنع غيرك من إيقاف الحماية أو تغيير الإعدادات'}</span></div>${state.pin ? `${state.locked ? '' : '<button id="lock">اقفل الآن</button>'}<button id="setpin">غيّره</button><button id="nopin">ألغه</button>` : '<button id="setpin">أضف رقمًا</button>'}`;
     $('#opts').innerHTML = `
       <div><div class="grow"><b>تشفير طلبات DNS</b><span>شركة الاتصالات ما تشوف قائمة المواقع اللي تطلبها من DNS</span></div>${sw('data-k="encrypted"', c.encrypted, 'تشفير طلبات DNS')}</div>
       <div><div class="grow"><b>السجل وأسماء المواقع</b><span>إذا طفّيته تبقى الأرقام فقط</span></div>${sw('data-k="keepLog"', c.keepLog, 'السجل')}</div>
@@ -714,6 +800,13 @@ pages.settings = () => {
     const b = e.target.closest('button');
     if (b?.dataset.themeSet) { localStorage.theme = b.dataset.themeSet; theme(); draw(); }
     if (b?.id === 'up') upgrade(b, !!state.update.latest);
+    if (b?.id === 'lock') setState((await act(b, () => api('lock', {}), 'انقفلت الإعدادات')) || state);
+    if (b?.id === 'setpin' || b?.id === 'nopin') {
+      if (state.locked && !(await enterPin())) return;
+      if (b.id === 'nopin') return setState((await act(b, () => api('pin', { pin: '' }), 'انلغى الرقم السري')) || state);
+      if (await ask({ title: 'رقم سري جديد', text: 'من 4 إلى 8 أرقام. إذا نسيته، لازم تحذف نقاء وتثبّته من جديد.', ok: 'احفظ', pin: true, check: async (pin) => { if (!pin) throw new Error('اكتب الرقم'); setState(await api('pin', { pin })); return true; } })) toast('انحفظ الرقم السري');
+    }
+    if (b?.id === 'reset' && (await ask({ title: 'ترجّع الإعدادات الأصلية؟', text: 'قواعدك وقوائمك المضافة تنحذف.', ok: 'رجّعها' }))) setState((await act(b, () => api('reset', {}), 'رجعت الإعدادات الأصلية')) || state);
     if (b?.id === 'load') $('input[type=file]', main).click();
     if (b?.id === 'save') act(b, async () => {
       const text = JSON.stringify(await api('export'), null, 1);

@@ -67,8 +67,10 @@ func (a *App) serveHTTP() error {
 		return j.view(), nil
 	})
 	get("connections", func(*http.Request) (any, error) { return a.connections() })
-	get("export", func(*http.Request) (any, error) { return a.config(), nil })
+	get("export", func(*http.Request) (any, error) { return a.public(), nil })
+	get("check", a.apiCheck)
 
+	own := func(path string, f func(*http.Request) (any, error)) { post(path, a.owner(f)) }
 	post("job", func(r *http.Request) (any, error) {
 		var p struct {
 			Kind   string          `json:"kind"`
@@ -86,7 +88,7 @@ func (a *App) serveHTTP() error {
 		}
 		return nil, a.startJob(p.Kind, p.Params)
 	})
-	post("protection", func(r *http.Request) (any, error) {
+	own("protection", func(r *http.Request) (any, error) {
 		var p struct{ On bool }
 		if err := body(r, &p); err != nil {
 			return nil, err
@@ -101,7 +103,7 @@ func (a *App) serveHTTP() error {
 		a.refresh()
 		return a.state(), nil
 	})
-	post("pause", func(r *http.Request) (any, error) {
+	own("pause", func(r *http.Request) (any, error) {
 		var p struct{ Minutes int }
 		if err := body(r, &p); err != nil {
 			return nil, err
@@ -115,9 +117,9 @@ func (a *App) serveHTTP() error {
 		a.refresh()
 		return a.state(), nil
 	})
-	post("config", a.apiConfig)
-	post("rule", a.apiRule)
-	post("custom", a.apiCustom)
+	own("config", a.apiConfig)
+	own("rule", a.apiRule)
+	own("custom", a.apiCustom)
 	post("update", func(*http.Request) (any, error) { return nil, a.updateLists(true) })
 	post("upgrade", func(r *http.Request) (any, error) {
 		var p struct{ Install bool }
@@ -127,6 +129,32 @@ func (a *App) serveHTTP() error {
 		if err := a.upgrade(true, p.Install); err != nil {
 			return nil, errors.New("تعذّر التحديث: " + shorten(err))
 		}
+		if !p.Install {
+			go a.upgrade(false, false) // fetch it in the background
+		}
+		return a.state(), nil
+	})
+	post("unlock", a.apiUnlock)
+	post("lock", func(*http.Request) (any, error) {
+		a.mu.Lock()
+		a.openUntil = time.Time{}
+		a.mu.Unlock()
+		return a.state(), nil
+	})
+	own("pin", a.apiPIN)
+	own("reset", func(*http.Request) (any, error) {
+		if err := a.change(func(c *Config) error {
+			n := defaults()
+			n.Apps, n.PIN = c.Apps, c.PIN
+			*c = n
+			return nil
+		}); err != nil {
+			return nil, err
+		}
+		a.stats.setKeep(true)
+		a.rebuild()
+		a.applyNetwork()
+		a.refresh()
 		return a.state(), nil
 	})
 	post("flush", func(*http.Request) (any, error) { a.refresh(); return nil, nil })
@@ -139,9 +167,9 @@ func (a *App) serveHTTP() error {
 		a.refresh()
 		return a.state(), nil
 	})
-	post("clear", func(*http.Request) (any, error) { a.stats.clear(); return nil, nil })
-	post("app", a.apiApp)
-	post("import", func(r *http.Request) (any, error) {
+	own("clear", func(*http.Request) (any, error) { a.stats.clear(); return nil, nil })
+	own("app", a.apiApp)
+	own("import", func(r *http.Request) (any, error) {
 		var n Config
 		if err := body(r, &n); err != nil {
 			return nil, errors.New("الملف ما هو ملف إعدادات نقاء")
@@ -151,6 +179,7 @@ func (a *App) serveHTTP() error {
 		}
 		n.fill()
 		if err := a.change(func(c *Config) error {
+			n.PIN = c.PIN
 			n.Apps = c.Apps // firewall rules belong to this computer
 			if err := validate(&n); err != nil {
 				return err
@@ -213,7 +242,11 @@ func (a *App) guard(f func(*http.Request) (any, error)) http.HandlerFunc {
 		v, err := f(r)
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		if err != nil {
-			w.WriteHeader(http.StatusBadRequest)
+			code := http.StatusBadRequest
+			if err == errLocked {
+				code = http.StatusLocked
+			}
+			w.WriteHeader(code)
 			v = map[string]string{"error": err.Error()}
 		}
 		if v == nil {
@@ -291,8 +324,27 @@ type sourceView struct {
 	URL    string `json:"url"`
 }
 
-func (a *App) state() map[string]any {
+// public is the configuration without the PIN.
+func (a *App) public() Config {
 	c := a.config()
+	c.PIN = ""
+	return c
+}
+
+// apiCheck tells what happens to an address and which list decides it.
+func (a *App) apiCheck(r *http.Request) (any, error) {
+	h := hostOnly(r.URL.Query().Get("host"))
+	if !filter.ValidDomain(h) || !strings.Contains(h, ".") {
+		return nil, errors.New("اكتب نطاقًا صحيحًا، مثل example.com")
+	}
+	v := a.dns.Policy().Engine.Check(h)
+	return map[string]any{"host": h, "blocked": v.Blocked, "allowed": v.Allowed, "source": v.Source, "rule": v.Rule}, nil
+}
+
+func (a *App) state() map[string]any {
+	locked := a.isLocked()
+	hasPIN := a.config().PIN != ""
+	c := a.public()
 	st := a.status()
 	pool := a.dns.Policy().Pool
 	a.mu.Lock()
@@ -315,7 +367,7 @@ func (a *App) state() map[string]any {
 	return map[string]any{
 		"version": a.opt.Version, "status": st, "config": c, "rules": a.rules, "lists": lists,
 		"services": Services, "providers": resolver.Providers, "adapters": adapters, "latency": pool.Latency(),
-		"update": a.update, "updating": a.updating, "extension": ext, "managed": a.opt.ManageOS, "os": runtime.GOOS,
+		"pin": hasPIN, "locked": locked, "update": a.update, "updating": a.updating, "extension": ext, "managed": a.opt.ManageOS, "os": runtime.GOOS,
 	}
 }
 

@@ -82,6 +82,11 @@ type App struct {
 	buildMu   sync.Mutex
 	locked    bool // the services were locked when the policy was built
 
+	pinMu     sync.Mutex // guards the two fields below
+	pinFails  int
+	pinLast   time.Time
+	openUntil time.Time // the settings are unlocked until then, guarded by mu
+
 	upMu       sync.Mutex // one update at a time
 	update     updateInfo
 	release    release
