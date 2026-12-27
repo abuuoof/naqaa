@@ -68,6 +68,7 @@ func trayReady() {
 	systray.AddSeparator()
 	open := systray.AddMenuItem("افتح نقاء", "")
 	hidden := systray.AddMenuItem("المتصفح الخاص", "يخفي عنوان IP")
+	mask := systray.AddMenuItem("أخفِ IP كل المتصفحات", "")
 	p15 := systray.AddMenuItem("أوقف الحجب 15 دقيقة", "")
 	p60 := systray.AddMenuItem("أوقف الحجب ساعة", "")
 	resume := systray.AddMenuItem("كمّل الحجب", "")
@@ -104,6 +105,16 @@ func trayReady() {
 				window()
 			case <-hidden.ClickedCh:
 				spawn("--private")
+			case <-mask.ClickedCh:
+				go func() {
+					if err := setHide(!wantHide()); err != nil {
+						alert(err.Error())
+					}
+					select {
+					case refresh <- struct{}{}:
+					default:
+					}
+				}()
 			case <-p15.ClickedCh:
 				go do("pause", map[string]int{"minutes": 15})
 			case <-p60.ClickedCh:
@@ -124,6 +135,12 @@ func trayReady() {
 	go func() {
 		last := ""
 		for {
+			keepHide()
+			if wantHide() {
+				mask.SetTitle("أوقف إخفاء IP المتصفحات")
+			} else {
+				mask.SetTitle("أخفِ IP كل المتصفحات")
+			}
 			text, mode := "الخدمة متوقفة", "off"
 			if rt, ok := connect(0); ok {
 				if r, err := call(rt, "GET", "live?n=0", nil); err == nil {

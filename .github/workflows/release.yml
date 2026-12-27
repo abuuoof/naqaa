@@ -43,12 +43,26 @@ jobs:
         run: ./test/install.ps1 -Setup out/Naqaa-Setup.exe
       - shell: pwsh
         run: ./test/window.ps1 -Setup out/Naqaa-Setup.exe
+
+  # The private browser and the hidden address, over the real Tor network.
+  privacy:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        test: [private, hide]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: setup, path: out }
       - shell: pwsh
-        run: ./test/private.ps1 -Setup out/Naqaa-Setup.exe
+        run: ./test/${{ matrix.test }}.ps1 -Setup out/Naqaa-Setup.exe
 
   publish:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
-    needs: [build, windows]
+    needs: [build, windows, privacy]
     runs-on: ubuntu-latest
     permissions:
       contents: write

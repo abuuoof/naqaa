@@ -37,12 +37,13 @@ type privateRule struct {
 	Instead string
 }
 
-func askPrivate(host string) (v privateRule, ok bool) {
+// askPrivate asks the service on behalf of "browser" or "hide".
+func askPrivate(host, who string) (v privateRule, ok bool) {
 	rt, ok := connect(0)
 	if !ok {
 		return v, false
 	}
-	r, err := call(rt, "GET", "private?host="+url.QueryEscape(host), nil)
+	r, err := call(rt, "GET", "private?for="+who+"&host="+url.QueryEscape(host), nil)
 	if err != nil {
 		return v, false
 	}
@@ -53,6 +54,7 @@ func askPrivate(host string) (v privateRule, ok bool) {
 // rules remembers the answers of the service for a moment: a page asks for the
 // same few hosts again and again.
 type rules struct {
+	who  string
 	mu   sync.Mutex
 	seen map[string]privateRule
 	born time.Time
@@ -66,7 +68,7 @@ func (c *rules) check(host string) private.Verdict {
 	v, ok := c.seen[host]
 	c.mu.Unlock()
 	if !ok {
-		if v, ok = askPrivate(host); ok {
+		if v, ok = askPrivate(host, c.who); ok {
 			c.mu.Lock()
 			c.seen[host] = v
 			c.mu.Unlock()
@@ -77,7 +79,7 @@ func (c *rules) check(host string) private.Verdict {
 
 // runPrivate opens the private browser and stays until its last window closes.
 func runPrivate() error {
-	if v, ok := askPrivate(""); ok && !v.On {
+	if v, ok := askPrivate("", "browser"); ok && !v.On {
 		return errors.New("المتصفح الخاص مطفأ. شغّله من صفحة «الخصوصية» في نقاء.")
 	}
 	if !single("NaqaaPrivate") {
@@ -91,14 +93,6 @@ func runPrivate() error {
 	}
 	if browser == "" {
 		return errors.New("المتصفح الخاص يحتاج كروم أو إيدج أو بريف على جهازك.")
-	}
-	exe, err := os.Executable()
-	if err != nil {
-		return err
-	}
-	tor := filepath.Join(filepath.Dir(exe), "tor")
-	if _, err := os.Stat(filepath.Join(tor, "tor.exe")); err != nil {
-		return errors.New("محرك Tor ناقص. أعد تثبيت نقاء، وإذا رجعت المشكلة شوف برنامج الحماية في جهازك.")
 	}
 	job, err := newJob()
 	if err != nil {
@@ -122,20 +116,12 @@ func runPrivate() error {
 	logTo(appLog())
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
-	var p *private.Proxy
-	// Tor is started again by the button on the start page.
-	run := func() {
-		p.RunTor(ctx, filepath.Join(tor, "tor.exe"), func(c *exec.Cmd) {
-			c.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW, HideWindow: true}
-		}, func(t *os.Process) { job.add(t.Pid) })
-	}
-	c := &rules{}
-	p, err = private.Start(private.Options{Data: privateDir(), GeoIP: tor, Page: uiFS(), Check: c.check, Retry: run})
+	p, tor, err := newPrivate(ctx, privateDir(), "browser", job)
 	if err != nil {
 		return err
 	}
 	defer p.Close()
-	go run()
+	go tor()
 
 	s := session{browser, p.Addr(), profile}
 	if err := prepareProfile(profile); err != nil {
@@ -159,11 +145,34 @@ func runPrivate() error {
 			return nil
 		case <-t.C:
 			// Also keeps an update from closing the browser.
-			if v, ok := askPrivate(""); ok && !v.On {
+			if v, ok := askPrivate("", "browser"); ok && !v.On {
 				b.Process.Kill()
 			}
 		}
 	}
+}
+
+// newPrivate prepares a private connection. The returned function runs Tor for
+// it, until Tor or ctx ends.
+func newPrivate(ctx context.Context, data, who string, job job) (*private.Proxy, func(), error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return nil, nil, err
+	}
+	tor := filepath.Join(filepath.Dir(exe), "tor")
+	if _, err := os.Stat(filepath.Join(tor, "tor.exe")); err != nil {
+		return nil, nil, errors.New("محرك Tor ناقص. أعد تثبيت نقاء، وإذا رجعت المشكلة شوف برنامج الحماية في جهازك.")
+	}
+	var p *private.Proxy
+	run := func() {
+		p.RunTor(ctx, filepath.Join(tor, "tor.exe"), func(c *exec.Cmd) {
+			c.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW, HideWindow: true}
+		}, func(t *os.Process) { job.add(t.Pid) })
+	}
+	c := &rules{who: who}
+	// The button on the start page starts Tor again.
+	p, err = private.Start(private.Options{Data: data, GeoIP: tor, Page: uiFS(), Check: c.check, Retry: run})
+	return p, run, err
 }
 
 // anotherWindow opens one more window of the running private browser.

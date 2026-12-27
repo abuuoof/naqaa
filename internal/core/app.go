@@ -91,6 +91,7 @@ type App struct {
 	update     updateInfo
 	release    release
 	windowSeen time.Time
+	hideSeen   time.Time // the last sign of the process that hides the address of all browsers
 }
 
 // attempt slows down when Windows or another program keeps undoing our change.

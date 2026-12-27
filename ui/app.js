@@ -456,14 +456,36 @@ pages.browser = () => {
 pages.privacy = () => {
   main.innerHTML = `<div class="top"><div><h1>الخصوصية وإخفاء IP</h1></div></div>
     <section class="card"><div class="rows" id="hide"></div></section>
+    <section class="card"><div class="rows" id="mask"></div></section>
     <section class="card"><div class="rows" id="track"></div></section>
     <section class="card"><header><h2>وش يخفي ووش ما يخفي</h2></header><div class="rows">
       <div><div class="grow"><b>يخفي عن المواقع</b><span>عنوان IP حقك ومدينتك. يطلع لها عنوان ثاني من دولة ثانية.</span></div></div>
       <div><div class="grow"><b>ما يخفي هويتك إذا سجّلت دخولك</b><span>أي موقع تدخل فيه بحسابك يعرفك، حتى لو تغيّر IP.</span></div></div>
       <div><div class="grow"><b>شركة الاتصالات تعرف أنك تستخدم Tor</b><span>لكنها ما تشوف المواقع اللي تفتحها منه. القوانين تختلف من بلد لبلد، واستخدامه مسؤوليتك.</span></div></div>
-      <div><div class="grow"><b>باقي برامج جهازك تبقى على عنوانها العادي</b><span>الإخفاء داخل نافذة المتصفح الخاص فقط.</span></div></div>
+      <div><div class="grow"><b>الألعاب وأغلب البرامج تبقى على عنوانها العادي</b><span>الإخفاء للمتصفحات، وللبرامج اللي تتبع إعدادات البروكسي في ويندوز.</span></div></div>
     </div></section>`;
+  let mask = null;
+  const country = new Intl.DisplayNames(['ar'], { type: 'region' });
+  const drawMask = () => {
+    if (!mask || !$('#mask')) return;
+    const m = mask;
+    const off = state.config.noPrivate;
+    const line = !m.on ? ['', '']
+      : m.phase === 'ready' ? ['good', `مخفي. تطلع للمواقع بالعنوان <span class="ltr" style="display:inline;color:inherit">${esc(m.ip || 'عنوان من شبكة Tor')}</span>${m.country ? ` من ${esc(country.of(m.country))}` : ''}`]
+      : m.phase === 'changing' ? ['', 'جاري تغيير IP…']
+      : m.phase === 'error' ? ['stop', 'انقطع Tor، ونقاء يحاول يرجّعه. المتصفحات متوقفة لين يرجع، أو أطفئ الإخفاء.']
+      : ['warn', m.slow ? 'ما انخفى للحين. الاتصال طوّل، وممكن شبكتك تمنع Tor.' : `ما انخفى للحين، جاري الاتصال… ${m.progress}%`];
+    $('#mask').innerHTML = `<div><div class="grow"><b>إخفاء IP لكل المتصفحات</b><span>كروم وإيدج وغيرها تطلع بعنوان IP ثاني عبر Tor، ويتغيّر كل 10 دقائق. التصفح والفيديو يصيرون أبطأ، وبعض المواقع والبنوك وتطبيقات متجر ويندوز ما تشتغل معه. أطفئه وقت ما تحتاج السرعة.</span></div>${sw(`data-mask ${off ? 'disabled' : ''}`, m.on, 'إخفاء IP لكل المتصفحات')}</div>
+      ${m.on ? `<div aria-live="polite"><div class="grow"><p class="tag ${line[0]}">${line[1]}</p>${state.extension ? '' : '<span>بدون إضافة نقاء، مكالمات الفيديو داخل المتصفح ممكن تكشف عنوانك.</span>'}</div>${m.phase === 'ready' ? '<button id="renew">غيّر IP الآن</button>' : ''}</div>` : ''}`;
+  };
+  const askMask = async (action = '') => {
+    const f = native('nativeHide');
+    if (!f) return;
+    mask = await f(action);
+    drawMask();
+  };
   const draw = () => {
+    drawMask();
     const c = state.config;
     const x = state.extension;
     $('#hide').innerHTML = `<div><div class="grow"><b>المتصفح الخاص</b><span>نافذة منفصلة عن حساباتك، تتصل عبر شبكة Tor بعنوان IP ثاني يتغيّر كل 10 دقائق أو بضغطة زر. مجاني وبدون حساب، وأبطأ من التصفح العادي.</span></div>${sw('data-hide', !c.noPrivate, 'المتصفح الخاص')}</div>
@@ -473,16 +495,20 @@ pages.privacy = () => {
   };
   main.onchange = (e) => {
     const d = e.target.dataset;
+    if ('mask' in d) act(e.target, () => askMask(e.target.checked ? 'on' : 'off'));
     if ('hide' in d) change(e.target, { noPrivate: !e.target.checked });
     if ('privacy' in d) change(e.target, { privacy: e.target.checked });
   };
   main.onclick = (e) => {
     if (e.target.id === 'ext') location.hash = 'browser';
+    if (e.target.id === 'renew') act(e.target, () => askMask('new'));
     if (e.target.id === 'open') act(e.target, () => native('nativePrivate')(), 'جاري فتح المتصفح الخاص');
   };
   draw();
+  askMask().catch((e) => toast(String(e.message || e), true));
   const t = setInterval(refresh, 4000);
-  return { state: draw, leave: () => clearInterval(t) };
+  const u = setInterval(() => askMask().catch(() => {}), 2000);
+  return { state: draw, leave: () => { clearInterval(t); clearInterval(u); } };
 };
 
 let netTab = 'ping';

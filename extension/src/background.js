@@ -177,6 +177,10 @@ async function hello() {
   const { privacy } = await load();
   const app = await fetch(`${APP}?v=${chrome.runtime.getManifest().version}&b=${b}&p=${privacy ? 1 : 0}`).then((r) => r.json()).catch(() => null);
   if (typeof app?.privacy !== 'boolean') return;
+  // While the address is hidden, calls inside pages must not go around the proxy.
+  const calls = chrome.privacy?.network?.webRTCIPHandlingPolicy;
+  if (app.hide) calls?.set({ value: 'disable_non_proxied_udp' });
+  else calls?.clear({});
   // The switch in the program counts when it is moved; the popup may differ later.
   const { fromApp } = await load();
   if (app.privacy === fromApp) return;

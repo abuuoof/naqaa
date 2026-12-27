@@ -277,10 +277,10 @@ func (a *App) hello(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	q := r.URL.Query()
 	a.extension = &extInfo{Version: cut(q.Get("v")), Browser: cut(q.Get("b")), Privacy: q.Get("p") == "1", Seen: time.Now()}
-	privacy := a.cfg.Privacy
+	privacy, hide := a.cfg.Privacy, time.Since(a.hideSeen) < 90*time.Second
 	a.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]bool{"privacy": privacy})
+	json.NewEncoder(w).Encode(map[string]bool{"privacy": privacy, "hide": hide})
 }
 
 func (a *App) apiLive(r *http.Request) (any, error) {
@@ -349,7 +349,11 @@ func (a *App) apiCheck(r *http.Request) (any, error) {
 // names are looked up far away, where our DNS filter does not see them.
 func (a *App) apiPrivate(r *http.Request) (any, error) {
 	a.mu.Lock()
-	a.windowSeen = time.Now() // it is open: no update by itself now
+	if r.URL.Query().Get("for") == "hide" {
+		a.hideSeen = time.Now()
+	} else {
+		a.windowSeen = time.Now() // it is open: no update by itself now
+	}
 	on := !a.cfg.NoPrivate
 	a.mu.Unlock()
 	p := a.dns.Policy()

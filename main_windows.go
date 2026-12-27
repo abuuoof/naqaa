@@ -44,6 +44,8 @@ func main() {
 		err = runTray()
 	case "--private":
 		err = runPrivate()
+	case "--hide":
+		err = runHide()
 	case "--service":
 		err = runService()
 	case "--install-service":
@@ -62,7 +64,7 @@ func main() {
 	if err != nil {
 		logTo(appLog())
 		log.Print(mode, ": ", err)
-		if mode == "" || mode == "--private" {
+		if mode == "" || mode == "--private" || mode == "--hide" {
 			alert(err.Error())
 		}
 		os.Exit(1)
@@ -193,6 +195,7 @@ func wait(s *mgr.Service, want svc.State) error {
 // uninstallService leaves the computer as it was: DNS and firewall included.
 func uninstallService() error {
 	defer netcfg.ClearAppBlocks()
+	forgetUsers()
 	defer core.RestoreDNS(dataDir())
 	m, err := mgr.Connect()
 	if err != nil {
