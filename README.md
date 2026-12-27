@@ -15,8 +15,8 @@ Emergency: `Naqaa.exe --restore` as administrator puts the original DNS back.
 
 ## Releases and updates
 
-Set the version in `version.go`, write `notes/<version>.md`, push, then push the tag `v<version>`. GitHub Actions
-builds the setup file, installs and removes it on Windows, publishes the release, and checks that an older copy
+Set the version in `version.go`, write `notes/<version>.md`, push to `main`, then start the
+workflow by hand: Actions > Build > Run workflow. GitHub Actions builds the setup file, installs and removes it on Windows, publishes the release, and checks that an older copy
 updates itself to it.
 
 Installed copies ask the GitHub releases of this repository every six hours. They accept only `Naqaa-Setup.exe`
