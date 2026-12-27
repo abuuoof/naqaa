@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="ar" dir="rtl" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>المتصفح الخاص</title>
+<link rel="icon" href="logo.svg">
+<link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="private.css">
+</head>
+<body>
+<main>
+  <header><img src="logo.svg" alt="" width="34" height="34"><b>نقاء</b><span>المتصفح الخاص</span></header>
+  <section id="now" aria-live="polite">
+    <p id="phase">جاري الاتصال…</p>
+    <strong id="ip" class="ltr"></strong>
+    <progress id="bar" max="100" value="0"></progress>
+    <p id="note"></p>
+    <button class="main" id="new" hidden>غيّر IP الآن</button>
+    <button class="main" id="retry" hidden>جرّب مرة ثانية</button>
+  </section>
+  <form id="go" class="line"><input type="text" id="q" autocomplete="off" spellcheck="false" placeholder="ابحث أو اكتب عنوان موقع" aria-label="ابحث أو اكتب عنوان موقع"><button class="main">افتح</button></form>
+  <div id="auto">
+    <span id="autolabel">يتغيّر IP لحاله</span>
+    <div class="seg" role="group" aria-labelledby="autolabel"><button data-m="5">كل 5 دقائق</button><button data-m="10">10</button><button data-m="30">30</button><button data-m="0">إيقاف</button></div>
+  </div>
+  <ul id="facts">
+    <li><b>المواقع ما تشوف عنوان بيتك.</b> لكن إذا سجّلت دخولك في حساب، صاحب الموقع يعرفك.</li>
+    <li><b>كل شي ينمسح إذا أغلقت المتصفح.</b> السجل والكوكيز. الملفات اللي نزّلتها تبقى.</li>
+    <li><b>أبطأ من العادي، وهذا طبيعي.</b> وبعض المواقع تطلب تحقق إضافي أو ترفض.</li>
+  </ul>
+</main>
+<script type="module" src="private.js"></script>
+</body>
+</html>

@@ -203,7 +203,7 @@ func TestSafeSearch(t *testing.T) {
 		t.Errorf("google = %q", got)
 	}
 	for h, want := range map[string]bool{"google.com": true, "www.google.com.sa": true, "mail.google.com": false, "google.example.com": false, "notgoogle.com": false} {
-		if (safeSearch(h) != "") != want {
+		if (SafeSearch(h) != "") != want {
 			t.Errorf("safeSearch(%s) != %v", h, want)
 		}
 	}

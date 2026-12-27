@@ -34,6 +34,9 @@ type Config struct {
 
 	PIN string `json:"pin,omitempty"` // salt and hash, never the PIN itself
 
+	NoPrivate bool `json:"noPrivate"` // the private browser is switched off
+	Privacy   bool `json:"privacy"`   // the extension also hides traces that sites could follow
+
 	ManualUpdate bool `json:"manualUpdate"` // new versions wait for the person
 }
 

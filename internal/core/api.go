@@ -69,6 +69,7 @@ func (a *App) serveHTTP() error {
 	get("connections", func(*http.Request) (any, error) { return a.connections() })
 	get("export", func(*http.Request) (any, error) { return a.public(), nil })
 	get("check", a.apiCheck)
+	get("private", a.apiPrivate)
 
 	own := func(path string, f func(*http.Request) (any, error)) { post(path, a.owner(f)) }
 	post("job", func(r *http.Request) (any, error) {
@@ -274,9 +275,12 @@ func (a *App) hello(w http.ResponseWriter, r *http.Request) {
 		return s
 	}
 	a.mu.Lock()
-	a.extension = &extInfo{Version: cut(r.URL.Query().Get("v")), Browser: cut(r.URL.Query().Get("b")), Seen: time.Now()}
+	q := r.URL.Query()
+	a.extension = &extInfo{Version: cut(q.Get("v")), Browser: cut(q.Get("b")), Privacy: q.Get("p") == "1", Seen: time.Now()}
+	privacy := a.cfg.Privacy
 	a.mu.Unlock()
-	w.Write([]byte("ok"))
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]bool{"privacy": privacy})
 }
 
 func (a *App) apiLive(r *http.Request) (any, error) {
@@ -339,6 +343,25 @@ func (a *App) apiCheck(r *http.Request) (any, error) {
 	}
 	v := a.dns.Policy().Engine.Check(h)
 	return map[string]any{"host": h, "blocked": v.Blocked, "allowed": v.Allowed, "source": v.Source, "rule": v.Rule}, nil
+}
+
+// apiPrivate gives the private browser the same rules as everything else. Its
+// names are looked up far away, where our DNS filter does not see them.
+func (a *App) apiPrivate(r *http.Request) (any, error) {
+	a.mu.Lock()
+	a.windowSeen = time.Now() // it is open: no update by itself now
+	on := !a.cfg.NoPrivate
+	a.mu.Unlock()
+	p := a.dns.Policy()
+	h := hostOnly(r.URL.Query().Get("host"))
+	blocked, instead := false, ""
+	if h != "" && !a.isPaused() {
+		blocked = p.Engine.Check(h).Blocked
+		if p.SafeSearch {
+			instead = resolver.SafeSearch(h)
+		}
+	}
+	return map[string]any{"on": on, "blocked": blocked, "instead": instead}, nil
 }
 
 func (a *App) state() map[string]any {
@@ -457,6 +480,8 @@ func (a *App) apiConfig(r *http.Request) (any, error) {
 		KeepLog    *bool           `json:"keepLog"`
 		Hours      *Hours          `json:"hours"`
 		Manual     *bool           `json:"manualUpdate"`
+		NoPrivate  *bool           `json:"noPrivate"`
+		Privacy    *bool           `json:"privacy"`
 		Lists      map[string]bool `json:"lists"`
 		Services   map[string]bool `json:"services"`
 	}
@@ -484,6 +509,12 @@ func (a *App) apiConfig(r *http.Request) (any, error) {
 		}
 		if p.Manual != nil {
 			c.ManualUpdate = *p.Manual
+		}
+		if p.NoPrivate != nil {
+			c.NoPrivate = *p.NoPrivate
+		}
+		if p.Privacy != nil {
+			c.Privacy = *p.Privacy
 		}
 		for k, v := range p.Lists {
 			if _, ok := c.Lists[k]; ok {

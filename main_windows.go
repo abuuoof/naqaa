@@ -42,6 +42,8 @@ func main() {
 		err = runWindow()
 	case "--tray":
 		err = runTray()
+	case "--private":
+		err = runPrivate()
 	case "--service":
 		err = runService()
 	case "--install-service":
@@ -60,7 +62,7 @@ func main() {
 	if err != nil {
 		logTo(appLog())
 		log.Print(mode, ": ", err)
-		if mode == "" {
+		if mode == "" || mode == "--private" {
 			alert(err.Error())
 		}
 		os.Exit(1)

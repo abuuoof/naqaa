@@ -23,3 +23,6 @@ Installed copies ask the GitHub releases of this repository every six hours. The
 from here, compare it with the SHA-256 digest that GitHub publishes, and install it while the window is closed
 (or when the button is pressed). Whoever can publish a release here can run code on every computer that has
 Naqaa, so protect the GitHub account. Setup files are not signed with a Windows certificate.
+
+## Private browser
+`Naqaa.exe --private` opens Chrome, Edge or Brave with an empty profile whose only way out is a local proxy (`internal/private`) in front of Tor. The proxy applies Naqaa's rules, answers the start page `http://naqaa.localhost/`, and takes a new route every few minutes or on request. Without Tor it is offline; it never connects directly. `tor.sh` fetches the official Tor Expert Bundle and checks its SHA-256. This product is produced independently from the Tor® anonymity software and carries no guarantee from The Tor Project.

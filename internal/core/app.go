@@ -108,6 +108,7 @@ type listInfo struct {
 type extInfo struct {
 	Version string    `json:"version"`
 	Browser string    `json:"browser"`
+	Privacy bool      `json:"privacy"`
 	Seen    time.Time `json:"seen"`
 }
 

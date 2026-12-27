@@ -453,6 +453,38 @@ pages.browser = () => {
   return { state: draw, leave: () => { clearInterval(t); if (step && step < 4) guide(false); } };
 };
 
+pages.privacy = () => {
+  main.innerHTML = `<div class="top"><div><h1>الخصوصية وإخفاء IP</h1></div></div>
+    <section class="card"><div class="rows" id="hide"></div></section>
+    <section class="card"><div class="rows" id="track"></div></section>
+    <section class="card"><header><h2>وش يخفي ووش ما يخفي</h2></header><div class="rows">
+      <div><div class="grow"><b>يخفي عن المواقع</b><span>عنوان IP حقك ومدينتك. يطلع لها عنوان ثاني من دولة ثانية.</span></div></div>
+      <div><div class="grow"><b>ما يخفي هويتك إذا سجّلت دخولك</b><span>أي موقع تدخل فيه بحسابك يعرفك، حتى لو تغيّر IP.</span></div></div>
+      <div><div class="grow"><b>شركة الاتصالات تعرف أنك تستخدم Tor</b><span>لكنها ما تشوف المواقع اللي تفتحها منه. القوانين تختلف من بلد لبلد، واستخدامه مسؤوليتك.</span></div></div>
+      <div><div class="grow"><b>باقي برامج جهازك تبقى على عنوانها العادي</b><span>الإخفاء داخل نافذة المتصفح الخاص فقط.</span></div></div>
+    </div></section>`;
+  const draw = () => {
+    const c = state.config;
+    const x = state.extension;
+    $('#hide').innerHTML = `<div><div class="grow"><b>المتصفح الخاص</b><span>نافذة منفصلة عن حساباتك، تتصل عبر شبكة Tor بعنوان IP ثاني يتغيّر كل 10 دقائق أو بضغطة زر. مجاني وبدون حساب، وأبطأ من التصفح العادي.</span></div>${sw('data-hide', !c.noPrivate, 'المتصفح الخاص')}</div>
+      ${c.noPrivate ? '' : '<div><button class="main" id="open">افتح المتصفح الخاص</button></div>'}`;
+    const how = !x ? 'يحتاج إضافة المتصفح، وهي غير متصلة الآن.' : c.privacy && !x.privacy ? 'يشتغل في المتصفح خلال دقيقة.' : '';
+    $('#track').innerHTML = `<div><div class="grow"><b>منع التتبع في متصفحك العادي</b><span>يمنع كوكيز المواقع الخارجية، ويخفي من أي صفحة جيت وعن وش بحثت، ويوقف إعلانات كروم المبنية على اهتماماتك. ما يغيّر IP، وممكن بعض أزرار تسجيل الدخول ما تشتغل معه.</span>${how ? `<span class="${x ? '' : 'err'}">${how}</span>` : ''}</div>${x ? '' : '<button class="small" id="ext">وصّل الإضافة</button>'}${sw('data-privacy', c.privacy, 'منع التتبع')}</div>`;
+  };
+  main.onchange = (e) => {
+    const d = e.target.dataset;
+    if ('hide' in d) change(e.target, { noPrivate: !e.target.checked });
+    if ('privacy' in d) change(e.target, { privacy: e.target.checked });
+  };
+  main.onclick = (e) => {
+    if (e.target.id === 'ext') location.hash = 'browser';
+    if (e.target.id === 'open') act(e.target, () => native('nativePrivate')(), 'جاري فتح المتصفح الخاص');
+  };
+  draw();
+  const t = setInterval(refresh, 4000);
+  return { state: draw, leave: () => clearInterval(t) };
+};
+
 let netTab = 'ping';
 pages.net = () => {
   main.innerHTML = `<div class="top"><div><h1>الاتصال والبنق</h1></div>

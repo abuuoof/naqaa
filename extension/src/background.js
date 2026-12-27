@@ -11,7 +11,7 @@ const ALWAYS = [2, 3, 11, 19, 20, 21, 22, 112, 257];
 const URL_TRACKING = 17;
 const COOKIES = 18;
 const SOCIAL = 4;
-const DEFAULTS = { on: true, cookies: true, social: false, privacy: false, off: [], rules: [] };
+const DEFAULTS = { on: true, cookies: true, social: false, privacy: false, fromApp: null, off: [], rules: [] };
 
 TsWebExtension.setLocalScriptRules(localScriptRules);
 const engine = new TsWebExtension('/web-accessible-resources');
@@ -87,8 +87,21 @@ function note(e) {
   console.error('naqaa:', e);
 }
 
+// The browser's own switches against tracking. Older or newer versions may
+// lack one of them.
+function browserPrivacy(on) {
+  const w = chrome.privacy?.websites ?? {};
+  for (const [name, value] of [['thirdPartyCookiesAllowed', false], ['hyperlinkAuditingEnabled', false], ['topicsEnabled', false], ['fledgeEnabled', false], ['adMeasurementEnabled', false]]) {
+    try {
+      const done = on ? w[name]?.set({ value }) : w[name]?.clear({});
+      done?.catch(() => {});
+    } catch { /* not in this version */ }
+  }
+}
+
 async function run(apply) {
   const s = await load();
+  browserPrivacy(s.on && s.privacy);
   const r = await apply(configuration(s, await filters(s)));
   const errors = r?.staticFiltersStatus?.errors ?? [];
   failure = errors.length ? String(errors[0].message || errors[0]) : '';
@@ -159,9 +172,17 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
 });
 
 // Lets the desktop program show that the extension is active.
-function hello() {
+async function hello() {
   const b = navigator.userAgent.includes('Edg/') ? 'edge' : 'chrome';
-  fetch(`${APP}?v=${chrome.runtime.getManifest().version}&b=${b}`).catch(() => {});
+  const { privacy } = await load();
+  const app = await fetch(`${APP}?v=${chrome.runtime.getManifest().version}&b=${b}&p=${privacy ? 1 : 0}`).then((r) => r.json()).catch(() => null);
+  if (typeof app?.privacy !== 'boolean') return;
+  // The switch in the program counts when it is moved; the popup may differ later.
+  const { fromApp } = await load();
+  if (app.privacy === fromApp) return;
+  await chrome.storage.local.set({ fromApp: app.privacy, ...(fromApp === null && !app.privacy ? {} : { privacy: app.privacy }) });
+  await reconfigure();
+  hello();
 }
 // Naqaa writes a new version into this folder; the browser only reads it again
 // when told to.
@@ -170,6 +191,6 @@ async function renew() {
   const disk = await fetch(chrome.runtime.getURL('manifest.json'), { cache: 'no-store' }).then((r) => r.json()).catch(() => null);
   if (disk?.version && disk.version !== now) chrome.runtime.reload();
 }
-chrome.alarms.create('hello', { periodInMinutes: 2 });
+chrome.alarms.create('hello', { periodInMinutes: 1 });
 chrome.alarms.onAlarm.addListener(() => { hello(); renew(); });
 hello();

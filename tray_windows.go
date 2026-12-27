@@ -67,6 +67,7 @@ func trayReady() {
 	info.Disable()
 	systray.AddSeparator()
 	open := systray.AddMenuItem("افتح نقاء", "")
+	hidden := systray.AddMenuItem("المتصفح الخاص", "يخفي عنوان IP")
 	p15 := systray.AddMenuItem("أوقف الحجب 15 دقيقة", "")
 	p60 := systray.AddMenuItem("أوقف الحجب ساعة", "")
 	resume := systray.AddMenuItem("كمّل الحجب", "")
@@ -101,6 +102,8 @@ func trayReady() {
 			select {
 			case <-open.ClickedCh:
 				window()
+			case <-hidden.ClickedCh:
+				spawn("--private")
 			case <-p15.ClickedCh:
 				go do("pause", map[string]int{"minutes": 15})
 			case <-p60.ClickedCh:

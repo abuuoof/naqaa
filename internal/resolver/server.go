@@ -213,7 +213,7 @@ func (s *Server) resolve(ctx context.Context, q *dns.Msg, host string, ev *Event
 			return blocked(q)
 		}
 		if p.SafeSearch {
-			if target := safeSearch(host); target != "" {
+			if target := SafeSearch(host); target != "" {
 				if r := s.rewrite(ctx, p, q, target); r != nil {
 					ev.Status, ev.Rule = "safe", target
 					return r
@@ -424,7 +424,8 @@ func address(q *dns.Msg, v4, v6 string) *dns.Msg {
 	return m
 }
 
-func safeSearch(host string) string {
+// SafeSearch names the server that gives a search site's safe results, or nothing.
+func SafeSearch(host string) string {
 	switch host {
 	case "www.youtube.com", "m.youtube.com", "youtubei.googleapis.com", "youtube.googleapis.com", "www.youtube-nocookie.com":
 		return "restrictmoderate.youtube.com"

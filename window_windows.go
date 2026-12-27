@@ -129,6 +129,7 @@ func runWindow() error {
 	})
 	v.Bind("nativeBrowser", openBrowser)
 	v.Bind("nativeGuide", func(on bool) { v.Dispatch(func() { guide(v, on, int(dpi)) }) })
+	v.Bind("nativePrivate", func() error { return spawn("--private") })
 	v.Bind("nativeWinAds", winAdsState)
 	v.Bind("nativeWinAdsSet", setWinAds)
 	v.Bind("nativeSave", saveSettings)
