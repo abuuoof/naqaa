@@ -1,0 +1,657 @@
+import { startFlow } from './flow.js';
+
+// ---- helpers
+
+const main = document.getElementById('main');
+const $ = (s, root = document) => root.querySelector(s);
+const $$ = (s, root = document) => [...root.querySelectorAll(s)];
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+const n = (v) => Number(v || 0).toLocaleString('en-US');
+const ms = (v) => (v < 0 ? '—' : v < 10 ? v.toFixed(1) : Math.round(v));
+const native = (name) => (typeof window[name] === 'function' ? window[name] : null);
+
+function toast(text, bad = false) {
+  const t = $('#toast');
+  t.textContent = text;
+  t.className = bad ? 'on bad' : 'on';
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => (t.className = ''), bad ? 6000 : 3000);
+}
+
+async function api(path, data) {
+  let r;
+  try {
+    r = await fetch(`/api/${path}`, data === undefined ? {} : { method: 'POST', headers: { 'X-Naqaa': '1' }, body: JSON.stringify(data) });
+  } catch {
+    throw new Error('الخدمة ما ترد. انتظر لحظات، وإذا طوّلت أغلق نقاء وافتحه من جديد.');
+  }
+  if (r.status === 403) throw new Error('انتهت الجلسة. أغلق نقاء وافتحه من جديد.');
+  const v = await r.json();
+  if (!r.ok) throw new Error(v.error);
+  return v;
+}
+
+// Runs an action from a control: disables it meanwhile, and shows what failed.
+async function act(el, f, done) {
+  if (el) el.disabled = true;
+  try {
+    const r = await f();
+    if (done) toast(done);
+    return r;
+  } catch (e) {
+    toast(e.message || String(e), true);
+    return null;
+  } finally {
+    if (el) el.disabled = false;
+  }
+}
+
+const sw = (attrs, on, label) => `<span class="sw"><input type="checkbox" ${attrs} ${on ? 'checked' : ''} aria-label="${esc(label)}"><i></i></span>`;
+
+let state = null;
+let live = null;
+let seq = 0;
+let page = null; // { leave(), live(v), state() }
+const listName = (id) => {
+  if (id === 'user') return 'قاعدتك';
+  if (id?.startsWith('service:')) return state.services.find((s) => `service:${s.id}` === id)?.name ?? id;
+  return state.lists.find((l) => l.id === id)?.name ?? id;
+};
+
+function setState(s) {
+  if (!s?.config) return;
+  state = s;
+  page?.state?.();
+}
+
+async function change(el, data, done) {
+  const s = await act(el, () => api('config', data), done);
+  if (s) setState(s);
+  else page?.state?.();
+}
+
+async function rule(domain, action, el) {
+  const text = { block: `انحجب ${domain}`, allow: `صار ${domain} مسموحًا`, remove: `انحذفت القاعدة` }[action];
+  const s = await act(el, () => api('rule', { domain, action }), text);
+  if (s) setState(s);
+  return !!s;
+}
+
+// Starts a measurement and follows it until it ends or the page is left.
+async function follow(kind, params, show) {
+  await api('job', { kind, params });
+  const here = page;
+  for (;;) {
+    const j = await api(`job?kind=${kind}`);
+    if (page !== here) return;
+    show(j.data, j.done);
+    if (j.done) {
+      if (j.error) throw new Error(j.error);
+      return;
+    }
+    await new Promise((r) => setTimeout(r, 200));
+  }
+}
+
+const tip = $('#tip');
+function tooltip(root) {
+  const show = (e) => {
+    const g = e.target.closest?.('[data-tip]');
+    if (!g) return void (tip.hidden = true);
+    tip.innerHTML = g.dataset.tip;
+    tip.hidden = false;
+    const r = g.getBoundingClientRect();
+    const t = tip.getBoundingClientRect();
+    tip.style.left = `${Math.max(8, Math.min(innerWidth - t.width - 8, r.left + r.width / 2 - t.width / 2))}px`;
+    tip.style.top = `${Math.max(8, r.top - t.height - 6)}px`;
+  };
+  root.addEventListener('mouseover', show);
+  root.addEventListener('focusin', show);
+  root.addEventListener('mouseleave', () => (tip.hidden = true));
+  root.addEventListener('focusout', () => (tip.hidden = true));
+}
+
+// ---- pages
+
+const pages = {};
+
+pages.home = () => {
+  main.innerHTML = `
+    <section class="hero" id="hero">
+      <div class="say">
+        <h1 id="title"></h1><p id="sub"></p>
+        <div class="big num" id="blocked">0</div><div class="cap" id="cap"></div>
+        <div class="acts" id="acts"></div>
+      </div>
+      <div class="flow"><canvas aria-hidden="true"></canvas><span>الإنترنت</span><span>جهازك</span></div>
+    </section>
+    <section class="card">
+      <header><h2>الطلبات</h2><div class="legend"><span><i style="background:var(--stop)"></i>محجوب</span><span><i style="background:var(--pass)"></i>مرّ</span></div>
+        <div class="seg" role="group" aria-label="المدة"><button data-days="1">24 ساعة</button><button data-days="7">7 أيام</button><button data-days="30">30 يومًا</button></div></header>
+      <div id="chart"></div>
+    </section>
+    <div class="two">
+      <section class="card"><header><h2>أكثر ما انحجب</h2></header><ul class="bars" id="top"></ul></section>
+      <section class="card"><header><h2>مين حجبها</h2></header><ul class="bars" id="src"></ul></section>
+    </div>`;
+  const flow = startFlow($('canvas', main));
+  let days = 1;
+  let mode = '';
+
+  const draw = async () => {
+    $$('[data-days]').forEach((b) => b.setAttribute('aria-pressed', Number(b.dataset.days) === days));
+    const r = await api(`stats?days=${days}`).catch(() => null);
+    if (!r || !$('#chart')) return;
+    const W = 1000, H = 190, top = 14, bottom = 26, left = 46;
+    const peak = Math.max(10, ...r.points.map((p) => p.total));
+    const step = 10 ** Math.floor(Math.log10(peak));
+    const max = Math.ceil(peak / step) * step;
+    const y = (v) => H - bottom - (v / max) * (H - top - bottom);
+    const slot = (W - left) / r.points.length;
+    const bw = Math.min(24, slot * 0.62);
+    const bar = (x, a, b, color, round) => {
+      const [t, d] = [y(b), y(a)];
+      if (d - t < 0.5) return '';
+      const q = round ? Math.min(4, d - t) : 0;
+      return `<path fill="var(${color})" d="M${x} ${d}V${t + q}q0 ${-q} ${q} ${-q}h${bw - 2 * q}q${q} 0 ${q} ${q}V${d}z"/>`;
+    };
+    const every = Math.ceil(r.points.length / 12);
+    $('#chart').innerHTML = `<svg class="chart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${n(r.blocked)} محجوب من ${n(r.total)}">
+      ${[0, max / 2, max].map((v) => `<line class="grid" x1="${left}" x2="${W}" y1="${y(v)}" y2="${y(v)}"/><text x="${left - 8}" y="${y(v) + 4}" text-anchor="end">${n(v)}</text>`).join('')}
+      ${r.points.map((p, i) => {
+        const x = left + slot * i + (slot - bw) / 2;
+        const passed = p.total - p.blocked;
+        const gap = p.blocked && passed ? (max / (H - top - bottom)) * 2 : 0;
+        return `<g tabindex="0" data-tip="<b class=ltr>${p.label}</b><br>محجوب ${n(p.blocked)}<br>مرّ ${n(passed)}">${bar(x, 0, p.blocked, '--stop', !passed)}${bar(x, p.blocked + gap, p.total, '--pass', true)}
+          ${i % every ? '' : `<text x="${x + bw / 2}" y="${H - 7}" text-anchor="middle">${p.label}</text>`}<rect class="hit" x="${left + slot * i}" y="0" width="${slot}" height="${H - bottom}"/></g>`;
+      }).join('')}</svg>`;
+    // The drawing follows the width of the card, but its text must not stretch.
+    const svg = $('#chart svg');
+    svg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
+    svg.style.height = 'auto';
+    const bars = (rows, name, act) => rows.length
+      ? rows.slice(0, 7).map((x) => `<li><span ${act ? 'class="ltr" style="text-align:right"' : ''} title="${esc(name(x.name))}">${esc(name(x.name))}</span><span class="num">${n(x.count)}</span>${act ? `<button class="small" data-allow="${esc(x.name)}">اسمح</button>` : '<span></span>'}<u style="--w:${(100 * x.count) / rows[0].count}%"></u></li>`).join('')
+      : '<li class="empty">أول ما ينحجب شي يطلع هنا</li>';
+    $('#top').innerHTML = bars(r.top, (x) => x, true);
+    $('#src').innerHTML = bars(r.sources, listName, false);
+  };
+
+  const acts = {
+    on: `<button data-pause="15">أوقف 15 دقيقة</button><button data-pause="60">أوقف ساعة</button><button data-on="false">أطفئ</button>`,
+    paused: `<button class="main" data-on="true">كمّل الحجب الآن</button>`,
+    off: `<button class="main" data-on="true">شغّل الحماية</button>`,
+    error: `<button class="main" data-repair>أصلح المشكلة</button><button data-on="false">أطفئ</button>`,
+  };
+  const paint = (v) => {
+    const s = v.status;
+    const pct = v.today.t ? Math.round((100 * v.today.b) / v.today.t) : 0;
+    $('#title').textContent = { on: 'جهازك محمي', paused: 'الحجب متوقف مؤقتًا', off: 'الحماية مطفأة', error: 'الحماية تحتاج انتباهك' }[s.mode];
+    $('#sub').textContent = s.mode === 'on' ? `${n(state.rules)} قاعدة حجب شغّالة`
+      : s.mode === 'paused' ? `يرجع لحاله الساعة ${new Date(s.until).toLocaleTimeString('ar-AE-u-nu-latn', { hour: 'numeric', minute: '2-digit' })}`
+      : s.mode === 'off' ? 'الإعلانات والمتتبعات تمر الآن بدون حجب' : s.problem;
+    $('#blocked').textContent = n(v.today.b);
+    $('#cap').textContent = `طلب إعلاني وتتبّع انحجب اليوم، ${pct}% من ${n(v.today.t)}`;
+    $('#hero').classList.toggle('off', s.mode === 'off' || s.mode === 'paused');
+    if (mode !== s.mode) {
+      mode = s.mode;
+      $('#acts').innerHTML = acts[mode];
+      flow.set(mode === 'on');
+    }
+  };
+  main.onclick = async (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.dataset.days) { days = Number(b.dataset.days); return draw(); }
+    if (b.dataset.allow) { if (await rule(b.dataset.allow, 'allow', b)) draw(); return; }
+    let s = null;
+    if (b.dataset.pause) s = await act(b, () => api('pause', { minutes: Number(b.dataset.pause) }));
+    else if (b.dataset.on) s = await act(b, () => api('protection', { on: b.dataset.on === 'true' }));
+    else if ('repair' in b.dataset) s = await act(b, () => api('repair', {}));
+    if (s) { setState(s); poll(); }
+  };
+  tooltip($('#chart'));
+  draw();
+  const timer = setInterval(draw, 20000);
+  if (live) paint(live);
+  return { live: (v) => { paint(v); flow.add(v.events); }, state: () => live && paint(live), leave: () => { clearInterval(timer); flow.stop(); } };
+};
+
+pages.log = () => {
+  main.innerHTML = `
+    <div class="top"><div><h1>السجل المباشر</h1><p>كل عنوان يطلبه جهازك لحظة بلحظة. يبقى في ذاكرة جهازك فقط وينمسح مع إعادة التشغيل.</p></div><button id="clear">امسح السجل</button></div>
+    <section class="card">
+      <header><input type="text" id="q" placeholder="ابحث عن نطاق" aria-label="ابحث عن نطاق" style="flex:1;max-width:340px">
+        <div class="seg" role="group" aria-label="التصفية"><button data-f="all">الكل</button><button data-f="blocked">المحجوب</button><button data-f="ok">اللي مرّ</button></div></header>
+      <div class="scroll"><table><thead><tr><th>الوقت</th><th>العنوان</th><th>الحالة</th><th>السبب أو الخادم</th><th>الزمن</th><th></th></tr></thead><tbody id="rows"></tbody></table></div>
+      <p class="empty" id="none" hidden></p>
+    </section>`;
+  let all = [];
+  let f = 'all';
+  const label = { blocked: ['stop', 'محجوب'], ok: ['', 'مرّ'], cached: ['', 'مرّ من الذاكرة'], error: ['warn', 'ما رد'], local: ['', 'شبكتك'], safe: ['good', 'بحث آمن'] };
+  const draw = () => {
+    if (!state.config.keepLog) {
+      $('#none').hidden = false;
+      $('#none').textContent = 'السجل مطفأ. تقدر تشغّله من الإعدادات.';
+      return;
+    }
+    const q = $('#q').value.trim().toLowerCase();
+    const rows = [];
+    for (let i = all.length - 1; i >= 0 && rows.length < 150; i--) {
+      const e = all[i];
+      if ((f === 'blocked') !== (e.status === 'blocked') && f !== 'all') continue;
+      if (q && !e.host.includes(q)) continue;
+      rows.push(e);
+    }
+    if ($('#rows').contains(document.activeElement) || $('#rows').matches(':hover')) return; // do not move a button away from the pointer
+    $('#none').hidden = rows.length > 0;
+    $('#none').textContent = all.length ? 'ما فيه نتائج لهذا البحث' : 'افتح أي موقع وتشوف طلباته هنا';
+    $('#rows').innerHTML = rows.map((e) => {
+      const [cls, text] = label[e.status];
+      const stop = e.status === 'blocked';
+      return `<tr><td class="num soft">${new Date(e.time).toLocaleTimeString('en-GB')}</td><td class="host" title="${esc(e.host)}">${esc(e.host)}</td><td><span class="tag ${cls}">${text}</span></td>
+        <td class="soft">${esc(stop ? listName(e.source) : e.source || '')}${e.rule.startsWith('CNAME') ? ' (متتبع متخفٍ)' : ''}</td><td class="num soft ltr">${ms(e.ms)} ms</td>
+        <td><button class="small" data-host="${esc(e.host)}" data-act="${stop ? 'allow' : 'block'}">${stop ? 'اسمح' : 'احجب'}</button></td></tr>`;
+    }).join('');
+  };
+  main.onclick = async (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.dataset.f) { f = b.dataset.f; mark(); draw(); }
+    if (b.dataset.host) { await rule(b.dataset.host, b.dataset.act, b); b.blur(); }
+    if (b.id === 'clear' && (await act(b, () => api('clear', {}), 'انمسح السجل'))) { all = []; draw(); }
+  };
+  const mark = () => $$('[data-f]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.f === f));
+  $('#q').oninput = draw;
+  mark();
+  api('live?since=0&n=3000').then((v) => { all = v.events; if ($('#rows')) draw(); });
+  return { live: (v) => { if (v.events.length) { const from = all.at(-1)?.seq ?? 0; all.push(...v.events.filter((e) => e.seq > from)); all = all.slice(-3000); draw(); } } };
+};
+
+pages.lists = () => {
+  const row = (l) => `<div><div class="grow"><b>${esc(l.name)}</b><span>${esc(l.custom ? l.url : l.note)}</span>
+      ${l.error ? `<span class="err">${esc(l.error)}</span>` : ''}<span class="num">${l.on && l.rules ? `${n(l.rules)} قاعدة${l.updated.startsWith('0001') ? '، النسخة المرفقة مع البرنامج' : `، آخر تحديث ${new Date(l.updated).toLocaleString('ar-AE-u-nu-latn', { dateStyle: 'medium', timeStyle: 'short' })}`}` : l.on && !l.error ? 'جاري التنزيل…' : ''}</span></div>
+      ${l.custom ? `<button class="small" data-del="${l.id}">احذف</button>` : ''}${sw(`data-list="${l.id}"`, l.on, l.name)}</div>`;
+  main.innerHTML = `
+    <div class="top"><div><h1>القوائم والقواعد</h1><p>القوائم تتحدث لحالها كل يوم. إذا تعطّل موقع بسبب الحجب، اسمح له من هنا.</p></div><button id="update">حدّث الآن</button></div>
+    <div class="two" style="align-items:start">
+      <section class="card"><header><h2>قوائم الحجب</h2></header><div class="rows" id="builtin"></div></section>
+      <div>
+        <section class="card"><header><h2>قواعدك</h2></header>
+          <form class="line" id="add"><input type="text" class="ltr" placeholder="example.com" aria-label="النطاق" required><button value="block">احجب</button><button value="allow">اسمح</button></form>
+          <div class="rows" id="mine" style="margin-top:14px"></div></section>
+        <section class="card"><header><h2>أضف قائمة من الإنترنت</h2></header>
+          <form class="line" id="custom"><input type="text" class="ltr" placeholder="https://…" aria-label="رابط القائمة" required><button>أضف</button></form>
+          <div class="rows" id="extra" style="margin-top:14px"></div></section>
+      </div>
+    </div>`;
+  const draw = () => {
+    $('#builtin').innerHTML = state.lists.filter((l) => l.group === 'protect').map(row).join('');
+    $('#extra').innerHTML = state.lists.filter((l) => l.custom).map(row).join('') || '<div class="soft">تقبل قوائم AdGuard وuBlock وملفات hosts.</div>';
+    const rules = Object.entries(state.config.rules).sort();
+    $('#mine').innerHTML = rules.map(([d, block]) => `<div><span class="tag ${block ? 'stop' : 'good'}">${block ? 'محجوب' : 'مسموح'}</span><span class="grow ltr" style="text-align:right">${esc(d)}</span><button class="small" data-rule="${esc(d)}">احذف</button></div>`).join('') || '<div class="soft">ما أضفت شي للحين. القاعدة تشمل النطاق وكل ما تحته.</div>';
+    $('#update').disabled = state.updating;
+  };
+  main.onchange = (e) => e.target.dataset.list && change(e.target, { lists: { [e.target.dataset.list]: e.target.checked } });
+  main.onsubmit = async (e) => {
+    e.preventDefault();
+    const input = $('input', e.target);
+    if (e.target.id === 'add') { if (await rule(input.value, e.submitter?.value || 'block', e.submitter)) input.value = ''; return; }
+    const s = await act(e.submitter, () => api('custom', { url: input.value }), 'انضافت القائمة');
+    if (s) { input.value = ''; setState(s); }
+  };
+  main.onclick = async (e) => {
+    const b = e.target.closest('button');
+    if (b?.dataset.rule) rule(b.dataset.rule, 'remove', b);
+    if (b?.dataset.del) { const s = await act(b, () => api('custom', { remove: b.dataset.del }), 'انحذفت القائمة'); if (s) setState(s); }
+    if (b?.id === 'update') { await act(b, () => api('update', {}), 'كل القوائم محدّثة'); refresh(); }
+  };
+  draw();
+  const t = setInterval(refresh, 4000);
+  return { state: draw, leave: () => clearInterval(t) };
+};
+
+pages.browser = () => {
+  let browser = 'chrome';
+  let folder = '';
+  const names = { chrome: 'كروم', edge: 'إيدج', brave: 'بريف' };
+  main.innerHTML = `
+    <div class="top"><div><h1>كروم والمتصفحات</h1><p>الحجب شغّال في كل المتصفحات من الآن. الإضافة تكمّله: تحجب إعلانات يوتيوب والإعلانات اللي تجي من نفس الموقع، وتشيل الفراغات مكانها.</p></div></div>
+    <section class="card" id="ext"></section>
+    <section class="card"><header><h2>ركّب الإضافة</h2><div class="seg" role="group" aria-label="المتصفح">${Object.entries(names).map(([k, v]) => `<button data-b="${k}">${v}</button>`).join('')}</div></header>
+      <ol class="steps" style="padding:0">
+        <li><b>افتح صفحة الإضافات</b><p>إذا ما فتحت لحالها، انسخ العنوان والصقه في المتصفح: <code id="addr"></code></p><div class="acts"><button class="main" id="open">افتحها</button></div></li>
+        <li><b>فعّل «وضع مطوّر البرامج»</b><p>المفتاح في زاوية الصفحة فوق.</p></li>
+        <li><b>اضغط «تحميل إضافة غير مضغوطة»</b><p>واختر هذا المجلد: <code id="path">…</code></p><div class="acts"><button id="copy">انسخ المسار</button><button id="show">افتح المجلد</button></div></li>
+        <li><b>ثبّت أيقونة نقاء</b><p>من علامة القطعة بجانب شريط العنوان، عشان توقف الحجب لموقع معيّن بضغطة.</p></li>
+      </ol></section>`;
+  const draw = () => {
+    const x = state.extension;
+    $('#ext').innerHTML = x ? `<span class="tag good">الإضافة شغّالة في ${names[x.browser] || 'المتصفح'}، النسخة ${esc(x.version)}</span>` : '<span class="tag warn">الإضافة ما تركّبت للحين، فإعلانات يوتيوب بتطلع</span>';
+    $$('[data-b]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.b === browser));
+    $('#addr').textContent = `${browser}://extensions`;
+  };
+  native('nativeExtension')?.().then((p) => { folder = p; if ($('#path')) $('#path').textContent = p; }).catch((e) => toast(String(e.message || e), true));
+  main.onclick = async (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.dataset.b) { browser = b.dataset.b; draw(); }
+    if (b.id === 'copy') { await navigator.clipboard.writeText(folder); toast('انتسخ المسار'); }
+    if (b.id === 'open') act(b, () => native('nativeBrowser')?.(browser));
+    if (b.id === 'show') act(b, () => native('nativeExtensionFolder')?.());
+  };
+  draw();
+  const t = setInterval(refresh, 3000);
+  return { state: draw, leave: () => clearInterval(t) };
+};
+
+let netTab = 'ping';
+pages.net = () => {
+  main.innerHTML = `<div class="top"><div><h1>الاتصال والبنق</h1></div>
+    <div class="seg" role="group" aria-label="الأداة">${[['ping', 'البنق'], ['speed', 'السرعة'], ['dns', 'مقارنة DNS'], ['apps', 'البرامج المتصلة'], ['diag', 'فحص وإصلاح']].map(([k, v]) => `<button data-tab="${k}" aria-pressed="${k === netTab}">${v}</button>`).join('')}</div></div><div id="tool"></div>`;
+  const tool = $('#tool');
+  let leave = null;
+  main.onclick = (e) => {
+    const t = e.target.closest('[data-tab]')?.dataset.tab;
+    if (t && t !== netTab) { netTab = t; route(true); }
+  };
+  leave = tools[netTab](tool);
+  return { leave: () => { leave?.(); if (['ping', 'speed'].includes(netTab)) api('job', { kind: netTab, stop: true }).catch(() => {}); }, state: () => {} };
+};
+
+const tools = {
+  ping(root) {
+    root.innerHTML = `<section class="card"><header><form class="line" style="flex:1"><input type="text" class="ltr" placeholder="google.com" aria-label="عنوان مخصص"><button>قِس هذا العنوان</button></form><button class="main" id="go">قِس الكل</button></header>
+      <div class="scroll"><table><thead><tr><th>الخادم</th><th>البنق</th><th>التذبذب</th><th>الفقد</th><th>آخر القياسات</th><th>التقييم</th></tr></thead><tbody id="rows"></tbody></table></div>
+      <p class="soft" style="margin-top:12px">البنق بالمللي ثانية، والأقل أحسن. أقل من 60 ممتاز للألعاب. خوادم المناطق هي مراكز أمازون اللي تستضيف ألعابًا كثيرة، وتعطيك تقديرًا قريبًا مو رقم اللعبة نفسه.</p></section>`;
+    const grade = (r) => {
+      if (r.error) return ['warn', r.error];
+      if (!r.samples.length) return ['', '…'];
+      if (r.median < 0) return ['stop', 'ما يرد'];
+      if (r.loss >= 5) return ['stop', 'فيه فقد'];
+      if (r.median < 60 && r.jitter < 12) return ['good', 'ممتاز'];
+      if (r.median < 110) return ['', 'جيد'];
+      return ['warn', 'بعيد'];
+    };
+    const spark = (s) => {
+      if (s.length < 2) return '';
+      const max = Math.max(...s) * 1.1 || 1;
+      const p = s.slice(-40).map((v, i, a) => [4 + (i * 102) / (a.length - 1), v < 0 ? 22 : 23 - (v / max) * 19, v]);
+      return `<svg class="spark" viewBox="0 0 110 26" aria-hidden="true"><polyline points="${p.filter((x) => x[2] >= 0).map((x) => `${x[0]},${x[1]}`).join(' ')}"/>${p.filter((x) => x[2] < 0).map((x) => `<circle cx="${x[0]}" cy="${x[1]}" r="2.5"/>`).join('')}</svg>`;
+    };
+    const show = (d) => {
+      let g = '';
+      $('#rows').innerHTML = (d || []).map((r) => {
+        const [c, t] = grade(r);
+        const head = r.group !== g ? `<tr><th colspan="6" style="position:static;padding-top:14px">${esc((g = r.group))}</th></tr>` : '';
+        return `${head}<tr><td title="${esc(r.host)}، ${r.method}"><b>${esc(r.name)}</b></td><td class="num"><b>${ms(r.median)}</b></td><td class="num soft">${r.median < 0 ? '—' : ms(r.jitter)}</td><td class="num soft">${Math.round(r.loss)}%</td><td>${spark(r.samples)}</td><td><span class="tag ${c}">${t}</span></td></tr>`;
+      }).join('');
+    };
+    const run = (el, params) => act(el, () => follow('ping', params, show));
+    $('#go').onclick = (e) => run(e.currentTarget, {});
+    $('form', root).onsubmit = (e) => { e.preventDefault(); const h = $('input', root).value.trim(); if (h) run(e.submitter, { host: h, count: 30 }); };
+    run($('#go'), {});
+  },
+
+  speed(root) {
+    root.innerHTML = `<section class="card"><header><h2>سرعة الإنترنت</h2><button class="main" id="go">ابدأ القياس</button></header>
+      <dl class="speed"><div data-p="down"><dt>التنزيل</dt><dd><span id="down">—</span> <small>Mbps</small></dd></div><div data-p="up"><dt>الرفع</dt><dd><span id="up">—</span> <small>Mbps</small></dd></div>
+      <div data-p="ping"><dt>البنق والخط فاضي</dt><dd><span id="idle">—</span> <small>ms</small></dd></div><div><dt>البنق والخط مشغول</dt><dd><span id="loaded">—</span> <small>ms</small></dd></div></dl>
+      <svg class="area" viewBox="0 0 600 110" preserveAspectRatio="none" aria-hidden="true"><path vector-effect="non-scaling-stroke"/></svg>
+      <p class="soft" id="note">القياس عبر خوادم Cloudflare، ويستهلك من باقتك بحسب سرعتك: خط 100 ميجابت يستهلك حوالي 200 ميجابايت.</p></section>`;
+    const f = (v) => (v <= 0 ? '—' : v < 10 ? v.toFixed(1) : Math.round(v));
+    $('#go').onclick = (e) => act(e.currentTarget, () => follow('speed', {}, (d, done) => {
+      if (!d) return;
+      const s = d.series || [];
+      const now = s.at(-1) || 0;
+      $('#down').textContent = f(d.phase === 'down' ? now : d.down);
+      $('#up').textContent = f(d.phase === 'up' ? now : d.up);
+      $('#idle').textContent = f(d.idle);
+      $('#loaded').textContent = f(d.loaded);
+      $$('[data-p]').forEach((x) => x.classList.toggle('now', x.dataset.p === d.phase && !done));
+      const max = Math.max(1, ...s) * 1.1;
+      $('.area path').setAttribute('d', s.length > 1 && !done ? s.map((v, i) => `${i ? 'L' : 'M'}${(i * 600) / Math.max(35, s.length - 1)} ${108 - (v / max) * 104}`).join('') : '');
+      if (done && d.phase === 'done' && d.loaded > 0) {
+        const extra = d.loaded - d.idle;
+        $('#note').textContent = extra > 60 ? `البنق يرتفع ${Math.round(extra)} مللي ثانية لما الخط ينشغل. هذا سبب التقطيع في الألعاب والمكالمات وقت التنزيل. فعّل خاصية QoS أو SQM في الراوتر إذا تدعمها.` : 'البنق ثابت حتى والخط مشغول، فالألعاب والمكالمات ما تتأثر بالتنزيل.';
+      }
+    }));
+  },
+
+  dns(root) {
+    root.innerHTML = `<section class="card"><header><div><h2>أسرع خادم DNS لشبكتك</h2><p class="soft">كل ما كان أسرع، بدأت المواقع تفتح أسرع. ما يغيّر سرعة التنزيل نفسها.</p></div><button class="main" id="go">قارن</button></header>
+      <div class="scroll"><table><thead><tr><th>الخادم</th><th>العنوان</th><th>مشفّر</th><th>عادي</th><th></th></tr></thead><tbody id="rows"></tbody></table></div></section>`;
+    const show = (d, done) => {
+      const key = (r) => (r.doh >= 0 ? r.doh : 1e9);
+      const rows = [...(d || [])];
+      if (done) rows.sort((a, b) => key(a) - key(b));
+      const best = done && rows[0] && rows[0].doh >= 0 ? rows[0].id : '';
+      $('#rows').innerHTML = rows.map((r) => {
+        const used = state.config.upstreams.includes(r.id);
+        return `<tr><td><b>${esc(r.name)}</b> ${r.id === best ? '<span class="tag good">الأسرع</span>' : ''}</td><td class="soft"><span class="ltr">${esc(r.server)}</span></td>
+          <td class="num">${r.id === 'auto' ? '—' : r.doh >= 0 ? `${ms(r.doh)} ms` : r.done ? 'ما يرد' : '…'}</td><td class="num soft">${r.plain >= 0 ? `${ms(r.plain)} ms` : r.done ? '—' : '…'}</td>
+          <td>${r.id === 'auto' ? '' : used ? '<span class="tag">مستخدم الآن</span>' : `<button class="small keep" data-use="${r.id}" ${done && r.doh >= 0 ? '' : 'disabled'}>استخدمه</button>`}</td></tr>`;
+      }).join('');
+    };
+    let last = null;
+    const run = () => act($('#go'), () => follow('dns', {}, (d, done) => show((last = d), done)));
+    $('#go').onclick = run;
+    root.onclick = async (e) => {
+      const id = e.target.dataset.use;
+      if (!id) return;
+      await change(e.target, { upstreams: [id, ...state.config.upstreams.filter((x) => x !== id)].slice(0, 2) }, 'تغيّر الخادم');
+      show(last, true);
+    };
+    run();
+  },
+
+  apps(root) {
+    root.innerHTML = `<section class="card"><header><div><h2>البرامج المتصلة الآن</h2><p class="soft">مين يستخدم الإنترنت على جهازك وبمين يتصل. تقدر تقطع النت عن أي برنامج.</p></div></header><div class="rows" id="apps"></div></section>`;
+    const draw = async () => {
+      const d = await api('connections').catch(() => null);
+      if (!d || !$('#apps') || $('#apps').matches(':hover')) return;
+      $('#apps').innerHTML = d.map((a) => `<div><div class="grow"><b class="ltr">${esc(a.process)}</b><span class="ltr" style="text-align:right">${esc(a.hosts.slice(0, 5).join('، '))}${a.hosts.length > 5 ? ' …' : ''}</span></div>
+        <span class="soft num">${a.blocked ? '<span class="tag stop">مقطوع عنه النت</span>' : a.count === 1 ? 'اتصال واحد' : a.count === 2 ? 'اتصالان' : `${a.count} ${a.count <= 10 ? 'اتصالات' : 'اتصالًا'}`}</span>
+        ${a.path.includes('\\') && !/\\windows\\/i.test(a.path) ? `<button class="small" data-path="${esc(a.path)}" data-block="${!a.blocked}">${a.blocked ? 'رجّع النت' : 'اقطع النت'}</button>` : ''}</div>`).join('') || '<div class="soft">ما فيه برامج متصلة الآن</div>';
+    };
+    root.onclick = async (e) => {
+      const b = e.target.closest('[data-path]');
+      if (!b) return;
+      if (await act(b, () => api('app', { path: b.dataset.path, block: b.dataset.block === 'true' }), b.dataset.block === 'true' ? 'انقطع النت عن البرنامج' : 'رجع النت للبرنامج')) b.remove();
+    };
+    draw();
+    const t = setInterval(draw, 3000);
+    return () => clearInterval(t);
+  },
+
+  diag(root) {
+    root.innerHTML = `<section class="card"><header><div><h2>فحص وإصلاح</h2><p class="soft">يفحص كل محطة من جهازك إلى الإنترنت ويقول لك وين المشكلة.</p></div><span style="display:flex;gap:8px"><button id="fix">أصلح الاتصال</button><button class="main" id="go">افحص</button></span></header><div class="rows" id="steps"></div></section>`;
+    const word = { ok: ['good', 'سليم'], warn: ['warn', 'انتبه'], fail: ['stop', 'مشكلة'] };
+    const run = () => act($('#go'), () => follow('diag', {}, (d) => {
+      $('#steps').innerHTML = (d || []).map((s) => `<div><div class="grow"><b>${esc(s.title)}</b><span>${esc(s.detail)}</span></div><span class="tag ${word[s.status][0]}">${word[s.status][1]}</span></div>`).join('');
+    }));
+    $('#go').onclick = run;
+    $('#fix').onclick = async (e) => { const s = await act(e.currentTarget, () => api('repair', {}), 'انمسحت ذاكرة DNS وانضبطت إعدادات الشبكة من جديد'); if (s) { setState(s); run(); } };
+    run();
+  },
+};
+
+pages.test = () => {
+  main.innerHTML = `
+    <div class="top"><div><h1>اختبار الحجب</h1><p>نطلب عناوين إعلانات وتتبّع معروفة بنفس الطريقة اللي تطلبها برامج جهازك، ونشوف مين قدر يمر.</p></div><button class="main" id="go">اختبر الآن</button></div>
+    <section class="card score"><strong class="num" id="pct">—</strong><p id="say" class="soft">الاختبار يقيس الحجب على مستوى الجهاز. إعلانات يوتيوب تختبرها بفتح فيديو بعد تركيب إضافة المتصفح.</p></section>
+    <div id="groups"></div>`;
+  const run = () => act($('#go'), () => follow('ads', {}, (d, done) => {
+    if (!d) return;
+    const seen = d.filter((x) => x.done);
+    const stopped = seen.filter((x) => x.blocked).length;
+    if (seen.length) $('#pct').textContent = `${Math.round((100 * stopped) / seen.length)}%`;
+    $('#say').textContent = done ? `انحجب ${stopped} من ${d.length} عنوانًا.${stopped < d.length ? ' العناوين اللي مرّت تقدر تحجبها من هنا بضغطة.' : ''}` : `جاري الاختبار: ${seen.length} من ${d.length}`;
+    const groups = Map.groupBy ? Map.groupBy(d, (x) => x.group) : d.reduce((m, x) => m.set(x.group, [...(m.get(x.group) || []), x]), new Map());
+    $('#groups').innerHTML = [...groups].map(([g, xs]) => `<section class="card"><header><h2>${esc(g)}</h2><span class="soft num">${xs.filter((x) => x.blocked).length} من ${xs.length}</span></header><ul class="hosts">${xs.map((x) => `<li><span class="ltr">${esc(x.host)}</span>${!x.done ? '<span class="soft">…</span>' : x.blocked ? '<span class="tag good">محجوب</span>' : `<span class="tag warn">مرّ</span><button class="small" data-host="${esc(x.host)}">احجب</button>`}</li>`).join('')}</ul></section>`).join('');
+  }));
+  main.onclick = async (e) => {
+    if (e.target.id === 'go') run();
+    if (e.target.dataset.host && (await rule(e.target.dataset.host, 'block', e.target))) e.target.remove();
+  };
+  run();
+  return {};
+};
+
+pages.windows = () => {
+  main.innerHTML = `<div class="top"><div><h1>إعلانات ويندوز</h1><p>ويندوز نفسه يعرض إعلانات ما يشوفها أي حاجب، لأنها جزء من النظام. طفّها من هنا، وتقدر ترجّعها مثل ما كانت.</p></div><button class="main" id="all" hidden>طفّ الكل</button></div><section class="card"><div class="rows" id="ads"></div></section>`;
+  const get = native('nativeWinAds');
+  const set = native('nativeWinAdsSet');
+  let list = [];
+  const draw = () => {
+    $('#all').hidden = list.every((a) => a.off);
+    $('#ads').innerHTML = list.map((a) => `<div><div class="grow"><b>${esc(a.name)}</b><span>${esc(a.note)}</span></div><span class="tag ${a.off ? 'good' : 'warn'}">${a.off ? 'مطفأة' : 'شغّالة'}</span>${sw(`data-id="${a.id}"`, a.off, `إطفاء ${a.name}`)}</div>`).join('');
+  };
+  if (!get) $('#ads').innerHTML = '<p class="empty">هذي الصفحة تشتغل من نافذة برنامج نقاء.</p>';
+  else get().then((l) => { list = l; if ($('#ads')) draw(); }).catch((e) => toast(String(e), true));
+  main.onchange = async (e) => { const l = await act(e.target, () => set(e.target.dataset.id, e.target.checked)); if (l) list = l; draw(); };
+  $('#all').onclick = async (e) => {
+    for (const a of list.filter((x) => !x.off)) { const l = await act(e.currentTarget, () => set(a.id, true)); if (l) list = l; }
+    draw();
+    toast('انطفت إعلانات ويندوز. بعضها يختفي بعد إعادة تسجيل الدخول.');
+  };
+  return {};
+};
+
+pages.family = () => {
+  main.innerHTML = `<div class="top"><div><h1>العائلة</h1><p>تحكّم في اللي ينفتح على هذا الجهاز، لكل المتصفحات والبرامج.</p></div></div>
+    <section class="card"><div class="rows" id="kids"></div></section>
+    <section class="card"><header><h2>اقفل خدمة كاملة</h2></header><div class="chips" id="services"></div></section>`;
+  const draw = () => {
+    $('#kids').innerHTML = `<div><div class="grow"><b>البحث الآمن</b><span>يفرض النتائج الآمنة في جوجل وبينج ويوتيوب، وما ينطفي من المتصفح</span></div>${sw('data-safe', state.config.safeSearch, 'البحث الآمن')}</div>` +
+      state.lists.filter((l) => l.group === 'family').map((l) => `<div><div class="grow"><b>${esc(l.name)}</b><span>${esc(l.note)}</span>${l.error ? `<span class="err">${esc(l.error)}</span>` : l.on && !l.rules ? '<span>جاري التنزيل…</span>' : ''}</div>${sw(`data-list="${l.id}"`, l.on, l.name)}</div>`).join('');
+    $('#services').innerHTML = state.services.map((s) => `<label>${esc(s.name)}${sw(`data-service="${s.id}"`, state.config.services[s.id], `قفل ${s.name}`)}</label>`).join('');
+  };
+  main.onchange = (e) => {
+    const d = e.target.dataset;
+    const on = e.target.checked;
+    if ('safe' in d) change(e.target, { safeSearch: on });
+    if (d.list) change(e.target, { lists: { [d.list]: on } });
+    if (d.service) change(e.target, { services: { [d.service]: on } });
+  };
+  draw();
+  const t = setInterval(refresh, 4000);
+  return { state: draw, leave: () => clearInterval(t) };
+};
+
+pages.settings = () => {
+  main.innerHTML = `<div class="top"><div><h1>الإعدادات</h1></div></div>
+    <section class="card"><header><div><h2>خوادم DNS</h2><p class="soft">اختر واحدًا إلى ثلاثة. نقاء يستخدم الأسرع، وينتقل للثاني إذا تعطّل.</p></div></header>
+      <div class="pick" id="ups"></div>
+      <form class="line" id="own" style="margin-top:14px"><input type="text" class="ltr" placeholder="https://dns.example/dns-query" aria-label="خادم مخصص"><button>استخدم خادمي</button></form></section>
+    <section class="card"><div class="rows" id="opts"></div></section>
+    <section class="card"><div class="rows">
+      <div><div class="grow"><b>انقل إعداداتك</b><span>احفظ قواعدك واختياراتك في ملف، أو رجّعها على جهاز ثاني</span></div><button id="save">احفظ</button><button id="load">استرجع</button><input type="file" accept=".json" hidden></div>
+      <div><div class="grow"><b>نقاء <span class="ltr" style="display:inline">${esc(state.version)}</span></b><span>قوائم الحجب من HaGeZi وAdGuard، ومحرك إضافة المتصفح من AdGuard. كلها مفتوحة المصدر برخصة GPL-3.0.</span></div></div>
+    </div></section>`;
+  const draw = () => {
+    const c = state.config;
+    $('#ups').innerHTML = [...state.providers, ...(c.customDns ? [{ id: 'custom', name: 'خادمك', note: c.customDns }] : [])].map((p) => {
+      const lat = state.latency[p.id === 'custom' ? 'DNS مخصص' : p.name];
+      return `<label><input type="checkbox" data-up="${p.id}" ${c.upstreams.includes(p.id) ? 'checked' : ''}><b>${esc(p.name)}</b><small class="soft num ltr">${lat > 0 ? `${ms(lat)} ms` : lat < 0 ? 'ما يرد' : ''}</small><span>${esc(p.note)}</span></label>`;
+    }).join('');
+    $('#opts').innerHTML = `
+      <div><div class="grow"><b>تشفير طلبات DNS</b><span>شركة الاتصالات ما تشوف قائمة المواقع اللي تطلبها من DNS</span></div>${sw('data-k="encrypted"', c.encrypted, 'تشفير طلبات DNS')}</div>
+      <div><div class="grow"><b>السجل وأسماء المواقع</b><span>إذا طفّيته تبقى الأرقام فقط</span></div>${sw('data-k="keepLog"', c.keepLog, 'السجل')}</div>
+      <div><div class="grow"><b>المظهر</b></div><div class="seg" role="group" aria-label="المظهر">${[['auto', 'مثل ويندوز'], ['light', 'فاتح'], ['dark', 'داكن']].map(([k, v]) => `<button data-theme-set="${k}" aria-pressed="${(localStorage.theme || 'auto') === k}">${v}</button>`).join('')}</div></div>`;
+  };
+  main.onchange = async (e) => {
+    const d = e.target.dataset;
+    if (d.k) change(e.target, { [d.k]: e.target.checked });
+    if (d.up) {
+      const picked = e.target.checked ? [...state.config.upstreams, d.up] : state.config.upstreams.filter((x) => x !== d.up);
+      if (picked.length > 3) { toast('الحد الأعلى ثلاثة خوادم', true); return draw(); }
+      if (!picked.length) { toast('لازم يبقى خادم واحد على الأقل', true); return draw(); }
+      change(e.target, { upstreams: picked });
+    }
+    if (e.target.type === 'file' && e.target.files[0]) {
+      const text = await e.target.files[0].text();
+      const s = await act(null, () => { let v; try { v = JSON.parse(text); } catch { throw new Error('الملف ما هو ملف إعدادات نقاء'); } return api('import', v); }, 'رجعت إعداداتك');
+      if (s) setState(s);
+      e.target.value = '';
+    }
+  };
+  main.onsubmit = (e) => { e.preventDefault(); const v = $('#own input').value.trim(); if (v) change(e.submitter, { customDns: v, upstreams: ['custom', ...state.config.upstreams.filter((x) => x !== 'custom')].slice(0, 2) }, 'صار خادمك هو الأول'); };
+  main.onclick = async (e) => {
+    const b = e.target.closest('button');
+    if (b?.dataset.themeSet) { localStorage.theme = b.dataset.themeSet; theme(); draw(); }
+    if (b?.id === 'load') $('input[type=file]', main).click();
+    if (b?.id === 'save') act(b, async () => {
+      const text = JSON.stringify(await api('export'), null, 1);
+      const save = native('nativeSave');
+      if (!save) throw new Error('الحفظ يشتغل من نافذة برنامج نقاء');
+      toast(`انحفظ على سطح المكتب: ${(await save(text)).split('\\').pop()}`);
+    });
+  };
+  draw();
+  return { state: draw };
+};
+
+// ---- frame
+
+function theme() {
+  const t = localStorage.theme;
+  if (t === 'dark' || t === 'light') document.documentElement.dataset.theme = t;
+  else delete document.documentElement.dataset.theme;
+  const dark = t === 'dark' || (t !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
+  native('nativeTheme')?.(dark);
+}
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', theme);
+
+async function refresh() {
+  try { setState(await api('state')); } catch { /* the live poll reports it */ }
+}
+
+const rate = (b) => (b < 125000 ? `${Math.round(b / 125)} Kbps` : `${((b * 8) / 1e6).toFixed(1)} Mbps`);
+let lost = 0;
+async function poll() {
+  clearTimeout(poll.timer);
+  try {
+    const v = await api(`live?since=${seq}&n=60`);
+    if (lost >= 3) { toast('رجعت الخدمة'); refresh(); }
+    lost = 0;
+    if (seq === 0 && page) v.events = v.events.slice(-12);
+    seq = v.seq;
+    live = v;
+    $('#rx').textContent = rate(v.rx);
+    $('#tx').textContent = rate(v.tx);
+    page?.live?.(v);
+  } catch (e) {
+    if (++lost === 3) toast(e.message, true);
+  }
+  poll.timer = setTimeout(poll, document.hidden ? 5000 : 1000);
+}
+
+function route(again) {
+  const id = pages[location.hash.slice(1)] ? location.hash.slice(1) : 'home';
+  if (!again && page?.id === id) return;
+  page?.leave?.();
+  page = null;
+  tip.hidden = true;
+  main.onclick = main.onchange = main.onsubmit = null;
+  $$('nav a:not(.brand)').forEach((a) => (a.hash === `#${id}` ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
+  const p = {};
+  page = p; // lets a page start a measurement while it is being built
+  Object.assign(p, pages[id](), { id });
+  main.scrollTop = 0;
+}
+addEventListener('hashchange', () => route());
+
+theme();
+(async () => {
+  for (;;) {
+    try {
+      state = await api('state');
+      break;
+    } catch (e) {
+      main.innerHTML = `<p class="empty">${esc(e.message)}</p>`;
+      await new Promise((r) => setTimeout(r, 1500));
+    }
+  }
+  route();
+  poll();
+})();
