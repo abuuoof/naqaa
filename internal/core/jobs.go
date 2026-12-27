@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"math"
 	"net"
 	"net/http"
@@ -345,6 +346,7 @@ func (a *App) jobDNS(ctx context.Context, j *job, _ json.RawMessage) error {
 
 type speedResult struct {
 	Phase  string    `json:"phase"` // ping, down, up, done
+	Server string    `json:"server"`
 	Idle   float64   `json:"idle"`
 	Loaded float64   `json:"loaded"` // latency while the line is busy
 	Down   float64   `json:"down"`   // Mbit/s
@@ -352,7 +354,16 @@ type speedResult struct {
 	Series []float64 `json:"series"`
 }
 
-const speedHost = "https://speed.cloudflare.com"
+type speedServer struct{ name, host, down, up string }
+
+// Cloudflare refuses programs on some lines (403, a check meant for browsers).
+// Then the servers of Apple's own network test measure instead.
+var speedServers = []speedServer{
+	{"Cloudflare", "https://speed.cloudflare.com", "/__down?bytes=25000000", "/__up"},
+	{"Apple", "https://mensura.cdn-apple.com", "/api/v1/gm/large", "/api/v1/gm/slurp"},
+}
+
+var speedDown, speedUp = 9 * time.Second, 8 * time.Second
 
 type zeros struct {
 	left int64
@@ -386,10 +397,10 @@ func (a *App) jobSpeed(ctx context.Context, j *job, _ json.RawMessage) error {
 	}
 	r.Idle = median(idle)
 
-	phase := func(name string, seconds int, work func(context.Context, *atomic.Int64) error) (float64, error) {
+	phase := func(name string, most time.Duration, work func(context.Context, *atomic.Int64) error) (float64, error) {
 		r.Phase, r.Series = name, nil
 		publish()
-		cx, cancel := context.WithTimeout(ctx, time.Duration(seconds)*time.Second)
+		cx, cancel := context.WithTimeout(ctx, most)
 		defer cancel()
 		var total atomic.Int64
 		var wg sync.WaitGroup
@@ -417,6 +428,9 @@ func (a *App) jobSpeed(ctx context.Context, j *job, _ json.RawMessage) error {
 		for run := true; run; {
 			select {
 			case <-stopped:
+				if cx.Err() == nil { // every worker gave up; what was sent until then says nothing
+					return 0, <-errs
+				}
 				run = false
 			case <-tick.C:
 				now, t := total.Load(), time.Now()
@@ -458,17 +472,38 @@ func (a *App) jobSpeed(ctx context.Context, j *job, _ json.RawMessage) error {
 		return s / float64(len(rates)), nil
 	}
 
-	var err error
-	r.Down, err = phase("down", 9, func(cx context.Context, n *atomic.Int64) error {
-		req, _ := http.NewRequestWithContext(cx, "GET", speedHost+"/__down?bytes=25000000", nil)
+	// measure uses the first server that serves this line, and stays with it.
+	servers := speedServers
+	measure := func(name string, most time.Duration, work func(context.Context, speedServer, *atomic.Int64) error) (float64, error) {
+		for {
+			s := servers[0]
+			r.Server = s.name
+			v, err := phase(name, most, func(cx context.Context, n *atomic.Int64) error { return work(cx, s, n) })
+			if err == nil || len(servers) == 1 || ctx.Err() != nil {
+				return v, err
+			}
+			log.Printf("speed: %s: %v", s.host, err)
+			servers = servers[1:]
+		}
+	}
+	send := func(req *http.Request) (*http.Response, error) {
+		req.Header.Set("User-Agent", "Naqaa/"+a.opt.Version)
 		resp, err := a.client.Do(req)
+		if err == nil && resp.StatusCode != 200 {
+			resp.Body.Close()
+			return nil, fmt.Errorf("خادم القياس رفض الطلب (%d). جرّب بعد شوي", resp.StatusCode)
+		}
+		return resp, err
+	}
+
+	var err error
+	r.Down, err = measure("down", speedDown, func(cx context.Context, s speedServer, n *atomic.Int64) error {
+		req, _ := http.NewRequestWithContext(cx, "GET", s.host+s.down, nil)
+		resp, err := send(req)
 		if err != nil {
 			return err
 		}
 		defer resp.Body.Close()
-		if resp.StatusCode != 200 {
-			return fmt.Errorf("خادم القياس رد بالرمز %d", resp.StatusCode)
-		}
 		buf := make([]byte, 64<<10)
 		for {
 			k, err := resp.Body.Read(buf)
@@ -484,20 +519,16 @@ func (a *App) jobSpeed(ctx context.Context, j *job, _ json.RawMessage) error {
 	if err != nil {
 		return err
 	}
-	r.Up, err = phase("up", 8, func(cx context.Context, n *atomic.Int64) error {
+	r.Up, err = measure("up", speedUp, func(cx context.Context, s speedServer, n *atomic.Int64) error {
 		const size = 5_000_000
-		req, _ := http.NewRequestWithContext(cx, "POST", speedHost+"/__up", &zeros{size, n, cx})
+		req, _ := http.NewRequestWithContext(cx, "POST", s.host+s.up, &zeros{size, n, cx})
 		req.ContentLength = size
 		req.Header.Set("Content-Type", "application/octet-stream")
-		resp, err := a.client.Do(req)
+		resp, err := send(req)
 		if err != nil {
 			return err
 		}
-		resp.Body.Close()
-		if resp.StatusCode != 200 {
-			return fmt.Errorf("خادم القياس رد بالرمز %d", resp.StatusCode)
-		}
-		return nil
+		return resp.Body.Close()
 	})
 	r.Phase = "done"
 	publish()

@@ -565,7 +565,7 @@ const tools = {
       <dl class="speed"><div data-p="down"><dt>التنزيل</dt><dd><span id="down">—</span> <small>Mbps</small></dd></div><div data-p="up"><dt>الرفع</dt><dd><span id="up">—</span> <small>Mbps</small></dd></div>
       <div data-p="ping"><dt>البنق والخط فاضي</dt><dd><span id="idle">—</span> <small>ms</small></dd></div><div><dt>البنق والخط مشغول</dt><dd><span id="loaded">—</span> <small>ms</small></dd></div></dl>
       <svg class="area" viewBox="0 0 600 110" preserveAspectRatio="none" aria-hidden="true"><path vector-effect="non-scaling-stroke"/></svg>
-      <p class="soft" id="note">القياس عبر خوادم Cloudflare، ويستهلك من باقتك بحسب سرعتك: خط 100 ميجابت يستهلك حوالي 200 ميجابايت.</p></section>`;
+      <p class="soft" id="note">القياس عبر خوادم Cloudflare أو Apple، ويستهلك من باقتك بحسب سرعتك: خط 100 ميجابت يستهلك حوالي 200 ميجابايت.</p></section>`;
     const f = (v) => (v <= 0 ? '—' : v < 10 ? v.toFixed(1) : Math.round(v));
     $('#go').onclick = (e) => act(e.currentTarget, () => follow('speed', {}, (d, done) => {
       if (!d) return;
@@ -581,6 +581,7 @@ const tools = {
       if (done && d.phase === 'done' && d.loaded > 0) {
         const extra = d.loaded - d.idle;
         $('#note').textContent = extra > 60 ? `البنق يرتفع ${Math.round(extra)} مللي ثانية لما الخط ينشغل. هذا سبب التقطيع في الألعاب والمكالمات وقت التنزيل. فعّل خاصية QoS أو SQM في الراوتر إذا تدعمها.` : 'البنق ثابت حتى والخط مشغول، فالألعاب والمكالمات ما تتأثر بالتنزيل.';
+        $('#note').textContent += ` القياس تم عبر خوادم ${d.server}.`;
       }
     }));
   },

@@ -27,6 +27,11 @@ jobs:
       - run: sudo apt-get update -q && sudo apt-get install -yq nsis zip
       - run: ./build.sh
       - run: go vet ./internal/... && go test ./internal/...
+      # Shows what the real speed servers answer. They may refuse GitHub's
+      # machines, which says nothing about the program.
+      - run: go test -count=1 -v -run TestSpeedServers ./internal/core
+        continue-on-error: true
+        env: { NAQAA_ONLINE: 1 }
       - uses: actions/upload-artifact@v4
         with: { name: setup, path: out/Naqaa-Setup.exe, if-no-files-found: error }
 
