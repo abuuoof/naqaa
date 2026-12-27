@@ -92,9 +92,16 @@ type service struct{}
 func (service) Execute(_ []string, req <-chan svc.ChangeRequest, st chan<- svc.Status) (bool, uint32) {
 	st <- svc.Status{State: svc.StartPending, WaitHint: 30000}
 	logTo("naqaa.log")
+	exe, err := os.Executable()
+	if err != nil {
+		log.Print(err)
+		return true, 1
+	}
 	a, err := core.Start(core.Options{
 		DataDir: dataDir(), DNS: []string{"127.0.0.1:53", "[::1]:53"}, HTTP: core.DefaultHTTP,
 		Lists: listFiles, UI: uiFS(), Version: version, ManageOS: true,
+		// Program Files, because ordinary programs cannot touch a file there.
+		Setup: filepath.Join(filepath.Dir(exe), "Naqaa-update.exe"), Install: runSetup,
 	})
 	if err != nil {
 		log.Print("start: ", err)
@@ -102,6 +109,13 @@ func (service) Execute(_ []string, req <-chan svc.ChangeRequest, st chan<- svc.S
 		return true, 1
 	}
 	log.Printf("Naqaa %s is running", version)
+	if updated, window := a.Updated(); updated {
+		if window {
+			go launchForUsers("")
+		} else {
+			go launchForUsers("--tray")
+		}
+	}
 	st <- svc.Status{State: svc.Running, Accepts: svc.AcceptStop | svc.AcceptShutdown}
 	for r := range req {
 		switch r.Cmd {

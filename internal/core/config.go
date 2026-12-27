@@ -28,6 +28,8 @@ type Config struct {
 	Rules      map[string]bool `json:"rules"` // domain -> blocked?
 	KeepLog    bool            `json:"keepLog"`
 	Apps       []string        `json:"apps"` // programs without internet
+
+	ManualUpdate bool `json:"manualUpdate"` // new versions wait for the person
 }
 
 func defaults() Config {

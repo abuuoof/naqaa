@@ -25,8 +25,8 @@ func main() {
 		ExecutionLevel: winres.AsInvoker, DPIAwareness: winres.DPIPerMonitorV2, Compatibility: winres.Win10AndAbove, UseCommonControlsV6: true,
 	})
 	vi := version.Info{}
-	vi.SetFileVersion("1.0.3.0")
-	vi.SetProductVersion("1.0.3.0")
+	vi.SetFileVersion(os.Getenv("VERSION") + ".0")
+	vi.SetProductVersion(os.Getenv("VERSION") + ".0")
 	must(vi.Set(version.LangDefault, version.ProductName, "Naqaa"))
 	must(vi.Set(version.LangDefault, version.FileDescription, "Naqaa ad blocker"))
 	rs.SetVersionInfo(vi)

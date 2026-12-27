@@ -114,6 +114,16 @@ func (a *App) serveHTTP() error {
 	post("rule", a.apiRule)
 	post("custom", a.apiCustom)
 	post("update", func(*http.Request) (any, error) { return nil, a.updateLists(true) })
+	post("upgrade", func(r *http.Request) (any, error) {
+		var p struct{ Install bool }
+		if err := body(r, &p); err != nil {
+			return nil, err
+		}
+		if err := a.upgrade(true, p.Install); err != nil {
+			return nil, errors.New("تعذّر التحديث: " + shorten(err))
+		}
+		return a.state(), nil
+	})
 	post("flush", func(*http.Request) (any, error) { a.refresh(); return nil, nil })
 	post("repair", func(*http.Request) (any, error) {
 		a.dns.Flush()
@@ -234,6 +244,11 @@ func (a *App) hello(w http.ResponseWriter, r *http.Request) {
 func (a *App) apiLive(r *http.Request) (any, error) {
 	var since uint64
 	n := 60
+	if r.URL.Query().Has("since") { // the tray icon does not send it
+		a.mu.Lock()
+		a.windowSeen = time.Now()
+		a.mu.Unlock()
+	}
 	fmt.Sscan(r.URL.Query().Get("since"), &since)
 	fmt.Sscan(r.URL.Query().Get("n"), &n)
 	evs, seq := a.stats.since(since, min(max(n, 0), logSize))
@@ -295,7 +310,7 @@ func (a *App) state() map[string]any {
 	return map[string]any{
 		"version": a.opt.Version, "status": st, "config": c, "rules": a.rules, "lists": lists,
 		"services": Services, "providers": resolver.Providers, "adapters": adapters, "latency": pool.Latency(),
-		"updating": a.updating, "extension": ext, "managed": a.opt.ManageOS, "os": runtime.GOOS,
+		"update": a.update, "updating": a.updating, "extension": ext, "managed": a.opt.ManageOS, "os": runtime.GOOS,
 	}
 }
 
@@ -342,6 +357,7 @@ func (a *App) apiConfig(r *http.Request) (any, error) {
 		Encrypted  *bool           `json:"encrypted"`
 		SafeSearch *bool           `json:"safeSearch"`
 		KeepLog    *bool           `json:"keepLog"`
+		Manual     *bool           `json:"manualUpdate"`
 		Lists      map[string]bool `json:"lists"`
 		Services   map[string]bool `json:"services"`
 	}
@@ -363,6 +379,9 @@ func (a *App) apiConfig(r *http.Request) (any, error) {
 		}
 		if p.KeepLog != nil {
 			c.KeepLog = *p.KeepLog
+		}
+		if p.Manual != nil {
+			c.ManualUpdate = *p.Manual
 		}
 		for k, v := range p.Lists {
 			if _, ok := c.Lists[k]; ok {

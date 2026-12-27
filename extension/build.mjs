@@ -65,6 +65,7 @@ fs.rmSync(out, { recursive: true, force: true });
 fs.mkdirSync(path.join(out, 'filters/declarative'), { recursive: true });
 
 const manifest = JSON.parse(fs.readFileSync(path.join(here, 'manifest.json'), 'utf8'));
+manifest.version = process.env.VERSION || fs.readFileSync(path.join(here, '../version.go'), 'utf8').match(/version = "(.+)"/)[1];
 const sets = new Map([0, ...FILTERS].map((id) => [id, read(id)]));
 const cancelled = cancelledPatterns(sets.values());
 const counts = {};

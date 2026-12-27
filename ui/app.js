@@ -61,8 +61,24 @@ const listName = (id) => {
 function setState(s) {
   if (!s?.config) return;
   state = s;
+  offer();
   page?.state?.();
 }
+
+// A new version that waits because this window is open.
+function offer() {
+  const u = state.update;
+  $('#new').hidden = !u.ready;
+  $('#new').textContent = `حدّث إلى ${u.latest}`;
+}
+
+async function upgrade(el, install) {
+  const s = await act(el, () => api('upgrade', { install }), install ? 'جاري التحديث. نقاء ينغلق ويفتح من جديد لحاله.' : '');
+  if (!s) return;
+  setState(s);
+  if (!install && !s.update.latest) toast('عندك آخر نسخة');
+}
+$('#new').onclick = (e) => upgrade(e.target, true);
 
 async function change(el, data, done) {
   const s = await act(el, () => api('config', data), done);
@@ -538,6 +554,12 @@ pages.family = () => {
   return { state: draw, leave: () => clearInterval(t) };
 };
 
+const updateText = () => {
+  const u = state.update;
+  if (u.latest) return u.ready ? `النسخة ${u.latest} جاهزة، وتتركّب لحالها بعد ما تغلق هذي النافذة` : `النسخة ${u.latest} متوفرة`;
+  return `نسختك ${state.version}. النسخ الجديدة تجي من GitHub، ونقاء يتأكد من سلامة الملف قبل ما يركّبه`;
+};
+
 pages.settings = () => {
   main.innerHTML = `<div class="top"><div><h1>الإعدادات</h1></div></div>
     <section class="card"><header><div><h2>خوادم DNS</h2><p class="soft">اختر واحدًا إلى ثلاثة. نقاء يستخدم الأسرع، وينتقل للثاني إذا تعطّل.</p></div></header>
@@ -557,10 +579,12 @@ pages.settings = () => {
     $('#opts').innerHTML = `
       <div><div class="grow"><b>تشفير طلبات DNS</b><span>شركة الاتصالات ما تشوف قائمة المواقع اللي تطلبها من DNS</span></div>${sw('data-k="encrypted"', c.encrypted, 'تشفير طلبات DNS')}</div>
       <div><div class="grow"><b>السجل وأسماء المواقع</b><span>إذا طفّيته تبقى الأرقام فقط</span></div>${sw('data-k="keepLog"', c.keepLog, 'السجل')}</div>
+      <div><div class="grow"><b>التحديث التلقائي</b><span>${esc(updateText())}</span>${state.update.error ? `<span class="err">${esc(state.update.error)}</span>` : ''}</div><button id="up" ${state.update.busy ? 'disabled' : ''}>${state.update.latest ? 'حدّث الآن' : 'ابحث عن تحديث'}</button>${sw('data-auto', !c.manualUpdate, 'التحديث التلقائي')}</div>
       <div><div class="grow"><b>المظهر</b></div><div class="seg" role="group" aria-label="المظهر">${[['auto', 'مثل ويندوز'], ['light', 'فاتح'], ['dark', 'داكن']].map(([k, v]) => `<button data-theme-set="${k}" aria-pressed="${(localStorage.theme || 'auto') === k}">${v}</button>`).join('')}</div></div>`;
   };
   main.onchange = async (e) => {
     const d = e.target.dataset;
+    if ('auto' in d) change(e.target, { manualUpdate: !e.target.checked });
     if (d.k) change(e.target, { [d.k]: e.target.checked });
     if (d.up) {
       const picked = e.target.checked ? [...state.config.upstreams, d.up] : state.config.upstreams.filter((x) => x !== d.up);
@@ -579,6 +603,7 @@ pages.settings = () => {
   main.onclick = async (e) => {
     const b = e.target.closest('button');
     if (b?.dataset.themeSet) { localStorage.theme = b.dataset.themeSet; theme(); draw(); }
+    if (b?.id === 'up') upgrade(b, !!state.update.latest);
     if (b?.id === 'load') $('input[type=file]', main).click();
     if (b?.id === 'save') act(b, async () => {
       const text = JSON.stringify(await api('export'), null, 1);
@@ -652,6 +677,8 @@ theme();
       await new Promise((r) => setTimeout(r, 1500));
     }
   }
+  offer();
+  setInterval(refresh, 60000);
   route();
   poll();
 })();
