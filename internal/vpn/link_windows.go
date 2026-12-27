@@ -84,6 +84,7 @@ func (l *adapter) Use(s Server, to netip.AddrPort) error {
 	b.AppendPeer(&p)
 	b.AppendAllowedIP(&driver.AllowedIP{AddressFamily: windows.AF_INET})
 	b.AppendAllowedIP(&driver.AllowedIP{AddressFamily: windows.AF_INET6})
+	l.a.SetLogging(driver.AdapterLogOn) // until it is connected: tells why when it is not
 	if err := l.a.SetConfiguration(b.Interface()); err != nil {
 		return err
 	}
@@ -144,6 +145,7 @@ func (l *adapter) Heard() (time.Time, error) {
 }
 
 func (l *adapter) Route(dns []netip.Addr) error {
+	l.a.SetLogging(driver.AdapterLogOff)
 	// Added one by one: replacing them would open a gap at every change.
 	for _, r := range everything {
 		hop := netip.IPv4Unspecified()

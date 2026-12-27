@@ -49,6 +49,17 @@ jobs:
       - shell: pwsh
         run: ./test/window.ps1 -Setup out/Naqaa-Setup.exe
 
+  # The parts that behave differently on Windows.
+  unit:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod }
+      - run: go test ./internal/phone ./internal/vpn ./internal/private
+
   # The VPN, with two WireGuard servers on the same machine.
   vpn:
     needs: build
@@ -83,7 +94,7 @@ jobs:
 
   publish:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
-    needs: [build, windows, privacy, vpn]
+    needs: [build, windows, privacy, vpn, unit]
     runs-on: ubuntu-latest
     permissions:
       contents: write

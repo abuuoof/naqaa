@@ -10,7 +10,8 @@ function Check($what, $ok) {
     Api vpn | ConvertTo-Json -ErrorAction SilentlyContinue
     Get-NetAdapter | Format-Table Name, InterfaceDescription, Status | Out-String
     Get-NetRoute -InterfaceAlias 'Naqaa VPN' -ErrorAction SilentlyContinue | Out-String
-    Get-Content "$data\naqaa.log" -Tail 60 -ErrorAction SilentlyContinue
+    Get-Content "$data\naqaa.log" -Tail 120 -ErrorAction SilentlyContinue
+    foreach ($n in 'A', 'B') { "---- server $n"; Get-Content "$tmp\$n.log" -Tail 40 -ErrorAction SilentlyContinue }
     throw "FAILED: $what"
   }
   "ok   $what"
@@ -31,8 +32,8 @@ $far = '203.0.113.9'  # reserved for documentation: nobody answers there
 $far6 = '2001:db8::9'
 
 $tmp = (New-Item -ItemType Directory (Join-Path $env:TEMP ([Guid]::NewGuid()))).FullName
-$a = Start-Process $Server "$tmp A 51820 77" -PassThru -WindowStyle Hidden
-$b = Start-Process $Server "$tmp B 51821 88" -PassThru -WindowStyle Hidden
+$a = Start-Process $Server "$tmp A 51820 77" -PassThru -NoNewWindow -RedirectStandardOutput "$tmp\A.log"
+$b = Start-Process $Server "$tmp B 51821 88" -PassThru -NoNewWindow -RedirectStandardOutput "$tmp\B.log"
 Check 'the test servers run' (Until 10 { (Test-Path "$tmp\A.conf") -and (Test-Path "$tmp\B.conf") })
 
 $own = Way $far
