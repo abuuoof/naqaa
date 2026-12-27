@@ -15,9 +15,10 @@ function Hidden { (Get-ItemProperty $inet).ProxyServer -like 'http=127.0.0.1:*' 
 function Browse($url) { # what an ordinary Chrome sees
   $profile_ = Join-Path $env:TEMP ([Guid]::NewGuid())
   $out = "$profile_.txt"
-  $p = Start-Process $chrome "--headless=new --no-first-run --user-data-dir=$profile_ --timeout=40000 --dump-dom $url" -RedirectStandardOutput $out -PassThru
+  $p = Start-Process $chrome "--headless=new --no-first-run --user-data-dir=$profile_ --timeout=40000 --dump-dom $url" -RedirectStandardOutput $out -RedirectStandardError "$out.err" -PassThru
   if (-not $p.WaitForExit(60000)) { $p.Kill($true) }
-  Get-Content $out -Raw
+  # A page that fails prints nothing; the reason is in the error output.
+  "$(Get-Content $out -Raw)" + ((Get-Content "$out.err" | Select-String 'Page load failed') -join ' ')
 }
 function Want($on) { New-Item $own -Force:$false -ErrorAction SilentlyContinue | Out-Null; Set-ItemProperty $own Hide $on -Type DWord }
 
@@ -48,8 +49,7 @@ Want 1
 Check 'it can be switched on again' (Until 150 { Hidden })
 EndProc '--tray'; EndProc '--hide'
 $page = Browse 'https://check.torproject.org/api/ip'
-# With the quotes: Chrome's own error page is full of the word "history".
-if ($page -match '"IsTor":\w+') { "Chrome got an answer: $($Matches[0])" }
+"     Chrome says: $page"
 Check 'without Naqaa nothing goes around the proxy' ($page -notmatch '"IsTor"' -and $page -match 'ERR_PROXY_CONNECTION_FAILED')
 Start-Process "$dir\uninstall.exe" "/S _?=$dir" -Wait
 Check 'removing Naqaa restores the settings' ((Settings) -eq $before)
