@@ -47,7 +47,10 @@ Check 'Chrome is back on its own address' ((Browse 'https://check.torproject.org
 Want 1
 Check 'it can be switched on again' (Until 150 { Hidden })
 EndProc '--tray'; EndProc '--hide'
-Check 'without Naqaa nothing goes around the proxy' ((Browse 'https://check.torproject.org/api/ip') -notmatch 'IsTor')
+$page = Browse 'https://check.torproject.org/api/ip'
+# With the quotes: Chrome's own error page is full of the word "history".
+if ($page -match '"IsTor":\w+') { "Chrome got an answer: $($Matches[0])" }
+Check 'without Naqaa nothing goes around the proxy' ($page -notmatch '"IsTor"' -and $page -match 'ERR_PROXY_CONNECTION_FAILED')
 Start-Process "$dir\uninstall.exe" "/S _?=$dir" -Wait
 Check 'removing Naqaa restores the settings' ((Settings) -eq $before)
 Check 'and leaves no key behind' (-not (Test-Path $own))
