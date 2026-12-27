@@ -62,6 +62,7 @@ function setState(s) {
   if (!s?.config) return;
   state = s;
   offer();
+  $('#ver').textContent = s.version;
   page?.state?.();
 }
 
@@ -133,6 +134,7 @@ const pages = {};
 
 pages.home = () => {
   main.innerHTML = `
+    <div id="notices"></div>
     <section class="hero" id="hero">
       <div class="say">
         <h1 id="title"></h1><p id="sub"></p>
@@ -150,6 +152,13 @@ pages.home = () => {
       <section class="card"><header><h2>أكثر ما انحجب</h2></header><ul class="bars" id="top"></ul></section>
       <section class="card"><header><h2>مين حجبها</h2></header><ul class="bars" id="src"></ul></section>
     </div>`;
+  const notices = () => {
+    const list = [];
+    if (localStorage.seen !== state.version) list.push(['seen', state.version, `هذي النسخة ${state.version} من نقاء`, 'about', 'شوف الجديد']);
+    if (!state.extension && localStorage.noExtension !== '1') list.push(['noExtension', '1', 'إضافة المتصفح غير متصلة، وبدونها إعلانات يوتيوب ما تنحجب', 'browser', 'وصّلها']);
+    $('#notices').innerHTML = list.map(([k, v, t, to, b]) => `<div class="notice"><p>${esc(t)}</p><button class="small" data-go="${to}">${b}</button><button class="small" data-hide="${k}" data-value="${esc(v)}">إخفاء</button></div>`).join('');
+  };
+  notices();
   const flow = startFlow($('canvas', main));
   let days = 1;
   let mode = '';
@@ -217,6 +226,8 @@ pages.home = () => {
   main.onclick = async (e) => {
     const b = e.target.closest('button');
     if (!b) return;
+    if (b.dataset.go) { location.hash = b.dataset.go; return; }
+    if (b.dataset.hide) { localStorage[b.dataset.hide] = b.dataset.value; return notices(); }
     if (b.dataset.days) { days = Number(b.dataset.days); return draw(); }
     if (b.dataset.allow) { if (await rule(b.dataset.allow, 'allow', b)) draw(); return; }
     let s = null;
@@ -229,7 +240,7 @@ pages.home = () => {
   draw();
   const timer = setInterval(draw, 20000);
   if (live) paint(live);
-  return { live: (v) => { paint(v); flow.add(v.events); }, state: () => live && paint(live), leave: () => { clearInterval(timer); flow.stop(); } };
+  return { live: (v) => { paint(v); flow.add(v.events); }, state: () => { notices(); if (live) paint(live); }, leave: () => { clearInterval(timer); flow.stop(); } };
 };
 
 pages.log = () => {
@@ -536,22 +547,122 @@ pages.windows = () => {
 pages.family = () => {
   main.innerHTML = `<div class="top"><div><h1>العائلة</h1><p>تحكّم في اللي ينفتح على هذا الجهاز، لكل المتصفحات والبرامج.</p></div></div>
     <section class="card"><div class="rows" id="kids"></div></section>
-    <section class="card"><header><h2>اقفل خدمة كاملة</h2></header><div class="chips" id="services"></div></section>`;
+    <section class="card"><header><h2>اقفل خدمة كاملة</h2></header><div class="chips" id="services"></div><div class="rows" id="hours" style="margin-top:18px"></div></section>`;
   const draw = () => {
     $('#kids').innerHTML = `<div><div class="grow"><b>البحث الآمن</b><span>يفرض النتائج الآمنة في جوجل وبينج ويوتيوب، وما ينطفي من المتصفح</span></div>${sw('data-safe', state.config.safeSearch, 'البحث الآمن')}</div>` +
       state.lists.filter((l) => l.group === 'family').map((l) => `<div><div class="grow"><b>${esc(l.name)}</b><span>${esc(l.note)}</span>${l.error ? `<span class="err">${esc(l.error)}</span>` : l.on && !l.rules ? '<span>جاري التنزيل…</span>' : ''}</div>${sw(`data-list="${l.id}"`, l.on, l.name)}</div>`).join('');
     $('#services').innerHTML = state.services.map((s) => `<label>${esc(s.name)}${sw(`data-service="${s.id}"`, state.config.services[s.id], `قفل ${s.name}`)}</label>`).join('');
   };
+  const clock = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+  const drawHours = () => {
+    if ($('#hours').contains(document.activeElement)) return; // do not disturb typing
+    const h = state.config.hours;
+    const [from, to] = h.from === h.to ? [21 * 60, 7 * 60] : [h.from, h.to];
+    $('#hours').innerHTML = `<div><div class="grow"><b>اقفلها في وقت محدد فقط</b><span>${h.on ? 'خارج هذا الوقت تفتح الخدمات عادي' : 'الآن الخدمات المختارة مقفلة طول اليوم'}</span></div>
+      <label>من <input type="time" id="from" value="${clock(from)}"></label><label>إلى <input type="time" id="to" value="${clock(to)}"></label>${sw('data-hours', h.on, 'قفل في وقت محدد')}</div>`;
+  };
+  const saveHours = (el) => {
+    const [from, to] = ['#from', '#to'].map((s) => { const [a, b] = $(s).value.split(':').map(Number); return a * 60 + b; });
+    if (Number.isNaN(from) || Number.isNaN(to) || from === to) return toast('اختر وقتين مختلفين', true);
+    return change(el, { hours: { on: $('[data-hours]').checked, from, to } });
+  };
   main.onchange = (e) => {
     const d = e.target.dataset;
     const on = e.target.checked;
+    if ('hours' in d || e.target.type === 'time') Promise.resolve(saveHours(e.target)).then(() => { e.target.blur(); drawHours(); });
     if ('safe' in d) change(e.target, { safeSearch: on });
     if (d.list) change(e.target, { lists: { [d.list]: on } });
     if (d.service) change(e.target, { services: { [d.service]: on } });
   };
   draw();
+  drawHours();
   const t = setInterval(refresh, 4000);
-  return { state: draw, leave: () => clearInterval(t) };
+  return { state: () => { draw(); drawHours(); }, leave: () => clearInterval(t) };
+};
+
+const when = (t) => new Date(t).toLocaleString('ar-AE-u-nu-latn', { dateStyle: 'medium', timeStyle: 'short' });
+const REPO = 'https://github.com/abuuoof/naqaa';
+const visit = (u) => (native('nativeOpen') ? native('nativeOpen')(u) : void window.open(u, '_blank', 'noopener'));
+
+// One place that says how the program stands with its version.
+const updateState = () => {
+  const u = state.update;
+  if (u.busy) return ['', 'جاري البحث أو التنزيل…'];
+  if (u.latest) return ['warn', `النسخة ${u.latest} ${u.ready ? 'جاهزة للتركيب' : 'متوفرة'}`];
+  if (u.error) return ['warn', u.error];
+  if (u.checked.startsWith('0001')) return ['', 'ما بحث عن تحديث للحين'];
+  return ['good', `عندك آخر نسخة، تأكدنا ${when(u.checked)}`];
+};
+
+pages.about = () => {
+  main.innerHTML = `<div class="top"><div><h1>حول نقاء</h1></div></div>
+    <section class="card about"><img src="logo.svg" alt="" width="72" height="72"><div class="grow"><h2>نقاء <span class="ltr" id="v"></span></h2><p class="soft">حاجب إعلانات وتتبّع لكل برامج جهازك</p><span id="up-state"></span></div><button class="main" id="up"></button></section>
+    <section class="card"><header><h2>سجل التحديثات</h2></header><ul class="notes" id="notes"></ul></section>
+    <div class="two" style="align-items:start">
+      <section class="card"><header><h2>معلومات الدعم</h2><button class="small" id="copy">انسخ</button></header><div class="rows" id="info"></div></section>
+      <section class="card"><header><h2>خصوصيتك</h2></header><div class="rows">
+        <div><div class="grow"><b>يبقى على جهازك</b><span>السجل والأرقام والقواعد والإعدادات. نقاء ما عنده حسابات ولا خادم يجمع بياناتك.</span></div></div>
+        <div><div class="grow"><b>يطلع من جهازك</b><span>أسماء المواقع لخادم DNS اللي اخترته، وتنزيل القوائم والتحديثات من الإنترنت، واختبارات الاتصال لما تفتحها.</span></div></div>
+      </div></section>
+    </div>
+    <section class="card"><header><div><h2>المصدر والمساعدة</h2><p class="soft">نقاء مفتوح المصدر برخصة GPL-3.0. قوائم الحجب من HaGeZi وAdGuard، ومحرك إضافة المتصفح من AdGuard.</p></div></header>
+      <div class="links"><button data-link="${REPO}">المشروع على GitHub</button><button data-link="${REPO}/releases">كل النسخ</button><button data-link="${REPO}/issues/new">بلّغ عن مشكلة</button><button data-link="${REPO}/blob/main/LICENSE">الرخصة</button></div>
+      <p class="soft" style="margin-top:14px">لحذف البرنامج: إعدادات ويندوز، ثم التطبيقات، ثم نقاء. إعدادات الشبكة الأصلية ترجع لحالها.</p></section>`;
+  const info = () => [
+    ['نسخة البرنامج', state.version],
+    ['إضافة المتصفح', state.extension ? `${state.extension.version} (${state.extension.browser})` : 'غير متصلة'],
+    ['حالة الحماية', { on: 'شغّالة', paused: 'متوقفة مؤقتًا', off: 'مطفأة', error: state.status.problem }[state.status.mode]],
+    ['قواعد الحجب', n(state.rules)],
+    ['خوادم DNS', state.config.upstreams.map((id) => state.providers.find((p) => p.id === id)?.name ?? 'خادم مخصص').join('، ') + (state.config.encrypted ? '، مشفّر' : '')],
+  ];
+  const draw = () => {
+    const [c, t] = updateState();
+    $('#v').textContent = state.version;
+    $('#up-state').innerHTML = `<span class="tag ${c}">${esc(t)}</span>`;
+    $('#up').textContent = state.update.latest ? 'حدّث الآن' : 'ابحث عن تحديث';
+    $('#up').disabled = state.update.busy;
+    $('#info').innerHTML = info().map(([k, v]) => `<div><span class="grow soft">${k}</span><b>${esc(v)}</b></div>`).join('');
+  };
+  main.onclick = (e) => {
+    const b = e.target.closest('button');
+    if (b?.dataset.link) act(b, async () => visit(b.dataset.link));
+    if (b?.id === 'up') upgrade(b, !!state.update.latest);
+    if (b?.id === 'copy') act(b, () => navigator.clipboard.writeText(info().map((x) => x.join(': ')).join('\n')), 'انتسخت معلومات الدعم');
+  };
+  localStorage.seen = state.version;
+  api('notes').then((l) => {
+    if ($('#notes')) $('#notes').innerHTML = l.map((x) => `<li><b>النسخة <span class="ltr">${esc(x.version)}</span></b> <span class="soft num">${esc(x.date)}</span>${x.version === state.version ? ' <span class="tag good">نسختك</span>' : ''}<ul>${x.items.map((i) => `<li>${esc(i)}</li>`).join('')}</ul></li>`).join('');
+  }).catch((e) => toast(e.message, true));
+  draw();
+  return { state: draw };
+};
+
+pages.week = () => {
+  main.innerHTML = `<div class="top"><div><h1>تقرير الأسبوع</h1><p>آخر 7 أيام على هذا الجهاز.</p></div><button id="copy" disabled>انسخ الملخص</button></div>
+    <section class="card"><dl class="facts" id="facts"></dl></section>
+    <div class="two"><section class="card"><header><h2>أكثر العناوين المحجوبة</h2></header><ul class="bars" id="top"></ul></section>
+    <section class="card"><header><h2>المحجوب كل يوم</h2></header><ul class="bars" id="days"></ul></section></div>`;
+  let text = '';
+  const bars = (rows, cls) => {
+    const max = Math.max(1, ...rows.map((r) => r[1]));
+    return rows.map(([k, v]) => `<li><span ${cls}>${esc(k)}</span><span class="num">${n(v)}</span><span></span><u style="--w:${(100 * v) / max}%"></u></li>`).join('') || '<li class="empty">أول ما ينحجب شي يطلع هنا</li>';
+  };
+  Promise.all([api('stats?days=7'), api('stats?days=7&ago=7')]).then(([now, old]) => {
+    if (!$('#facts')) return;
+    const pct = now.total ? Math.round((100 * now.blocked) / now.total) : 0;
+    const diff = old.blocked ? Math.round((100 * (now.blocked - old.blocked)) / old.blocked) : null;
+    const change = diff === null ? 'ما فيه أسبوع سابق للمقارنة' : diff === 0 ? 'مثل الأسبوع اللي قبله' : `${diff > 0 ? 'أكثر' : 'أقل'} من الأسبوع اللي قبله بنسبة ${Math.abs(diff)}%`;
+        const peak = now.points.reduce((a, b) => (b.blocked > a.blocked ? b : a), now.points[0]);
+    $('#facts').innerHTML = `<div><dt>انحجب</dt><dd>${n(now.blocked)}</dd><small>${change}</small></div>
+      <div><dt>من كل الطلبات</dt><dd>${pct}%</dd><small>${n(now.total)} طلب</small></div>
+      <div><dt>أكثر يوم</dt><dd>${peak.blocked ? `<span class="ltr">${esc(peak.label)}</span>` : '—'}</dd><small>${peak.blocked ? `${n(peak.blocked)} محجوب` : ''}</small></div>`;
+    $('#top').innerHTML = bars(now.top.slice(0, 8).map((x) => [x.name, x.count]), 'class="ltr" style="text-align:right"');
+    $('#days').innerHTML = bars(now.points.map((p) => [p.label, p.blocked]), 'class="num"');
+    text = `تقرير نقاء لآخر 7 أيام: انحجب ${n(now.blocked)} طلب من ${n(now.total)} (${pct}%). ${change}.`;
+    $('#copy').disabled = false;
+  }).catch((e) => toast(e.message, true));
+  $('#copy').onclick = (e) => act(e.currentTarget, () => navigator.clipboard.writeText(text), 'انتسخ الملخص');
+  return {};
 };
 
 const updateText = () => {
@@ -568,7 +679,6 @@ pages.settings = () => {
     <section class="card"><div class="rows" id="opts"></div></section>
     <section class="card"><div class="rows">
       <div><div class="grow"><b>انقل إعداداتك</b><span>احفظ قواعدك واختياراتك في ملف، أو رجّعها على جهاز ثاني</span></div><button id="save">احفظ</button><button id="load">استرجع</button><input type="file" accept=".json" hidden></div>
-      <div><div class="grow"><b>نقاء <span class="ltr" style="display:inline">${esc(state.version)}</span></b><span>قوائم الحجب من HaGeZi وAdGuard، ومحرك إضافة المتصفح من AdGuard. كلها مفتوحة المصدر برخصة GPL-3.0.</span></div></div>
     </div></section>`;
   const draw = () => {
     const c = state.config;
@@ -678,6 +788,7 @@ theme();
     }
   }
   offer();
+  $('#ver').textContent = state.version;
   setInterval(refresh, 60000);
   route();
   poll();

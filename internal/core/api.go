@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/url"
+	"path"
 	"runtime"
 	"slices"
 	"strings"
@@ -52,8 +54,11 @@ func (a *App) serveHTTP() error {
 	get("stats", func(r *http.Request) (any, error) {
 		days := 1
 		fmt.Sscan(r.URL.Query().Get("days"), &days)
-		return a.stats.report(min(max(days, 1), 30), time.Now()), nil
+		ago := 0 // the same period, that many days earlier
+		fmt.Sscan(r.URL.Query().Get("ago"), &ago)
+		return a.stats.report(min(max(days, 1), 30), time.Now().AddDate(0, 0, -min(max(ago, 0), 30))), nil
 	})
+	get("notes", func(*http.Request) (any, error) { return a.notes(), nil })
 	get("job", func(r *http.Request) (any, error) {
 		j := a.job(r.URL.Query().Get("kind"))
 		if j == nil {
@@ -314,7 +319,48 @@ func (a *App) state() map[string]any {
 	}
 }
 
+type note struct {
+	Version string   `json:"version"`
+	Date    string   `json:"date"`
+	Items   []string `json:"items"`
+}
+
+// notes lists what changed, the newest version first.
+func (a *App) notes() []note {
+	out := []note{}
+	if a.opt.Notes == nil {
+		return out
+	}
+	files, _ := fs.Glob(a.opt.Notes, "notes/*.md")
+	for _, f := range files {
+		b, err := fs.ReadFile(a.opt.Notes, f)
+		if err != nil {
+			continue
+		}
+		n := note{Version: strings.TrimSuffix(path.Base(f), ".md"), Items: []string{}}
+		for _, l := range strings.Split(string(b), "\n") {
+			l = strings.TrimSpace(l)
+			if t, ok := strings.CutPrefix(l, "- "); ok {
+				n.Items = append(n.Items, t)
+			} else if n.Date == "" {
+				n.Date = l
+			}
+		}
+		out = append(out, n)
+	}
+	slices.SortFunc(out, func(x, y note) int {
+		if newer(x.Version, y.Version) {
+			return -1
+		}
+		return 1
+	})
+	return out
+}
+
 func validate(c *Config) error {
+	if h := c.Hours; h.From < 0 || h.From >= 24*60 || h.To < 0 || h.To >= 24*60 {
+		return errors.New("وقت غير صالح")
+	}
 	var ups []string
 	for _, id := range c.Upstreams {
 		if _, ok := resolver.ProviderByID(id); (ok || id == "custom" && c.CustomDNS != "") && !slices.Contains(ups, id) {
@@ -357,6 +403,7 @@ func (a *App) apiConfig(r *http.Request) (any, error) {
 		Encrypted  *bool           `json:"encrypted"`
 		SafeSearch *bool           `json:"safeSearch"`
 		KeepLog    *bool           `json:"keepLog"`
+		Hours      *Hours          `json:"hours"`
 		Manual     *bool           `json:"manualUpdate"`
 		Lists      map[string]bool `json:"lists"`
 		Services   map[string]bool `json:"services"`
@@ -379,6 +426,9 @@ func (a *App) apiConfig(r *http.Request) (any, error) {
 		}
 		if p.KeepLog != nil {
 			c.KeepLog = *p.KeepLog
+		}
+		if p.Hours != nil {
+			c.Hours = *p.Hours
 		}
 		if p.Manual != nil {
 			c.ManualUpdate = *p.Manual

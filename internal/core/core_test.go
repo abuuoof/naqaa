@@ -199,3 +199,42 @@ func TestIsBlockedAnswer(t *testing.T) {
 		}
 	}
 }
+
+func TestHours(t *testing.T) {
+	at := func(h, m int) time.Time { return time.Date(2026, 1, 1, h, m, 0, 0, time.Local) }
+	night, day := Hours{true, 21 * 60, 7 * 60}, Hours{true, 9 * 60, 17 * 60}
+	for _, c := range []struct {
+		h    Hours
+		t    time.Time
+		want bool
+	}{
+		{night, at(23, 0), true}, {night, at(6, 59), true}, {night, at(7, 0), false}, {night, at(20, 59), false}, {night, at(21, 0), true},
+		{day, at(9, 0), true}, {day, at(17, 0), false}, {day, at(3, 0), false}, {Hours{false, 540, 600}, at(3, 0), true}, {Hours{}, at(3, 0), true},
+	} {
+		if c.h.lock(c.t) != c.want {
+			t.Errorf("%+v at %s", c.h, c.t.Format("15:04"))
+		}
+	}
+}
+
+func TestServicesFollowHours(t *testing.T) {
+	a := start(t, t.TempDir())
+	defer a.Stop()
+	blocked := func() bool { return a.blocks("tiktok.com") }
+	now := time.Now()
+	m := now.Hour()*60 + now.Minute()
+	a.change(func(c *Config) error {
+		c.Services["tiktok"] = true
+		c.Hours = Hours{true, (m + 1380) % 1440, (m + 60) % 1440}
+		return nil
+	})
+	a.rebuild()
+	if !blocked() {
+		t.Error("open during the locked hours")
+	}
+	a.change(func(c *Config) error { c.Hours = Hours{true, (m + 120) % 1440, (m + 180) % 1440}; return nil })
+	a.followHours() // the minute the lock ends
+	if blocked() {
+		t.Error("still locked outside the hours")
+	}
+}

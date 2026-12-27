@@ -38,6 +38,7 @@ type Options struct {
 	HTTP     string
 	Lists    embed.FS // assets/lists/*.gz shipped with the program
 	UI       fs.FS
+	Notes    fs.FS // notes/<version>.md, what changed in each version
 	Version  string
 	ManageOS bool               // change the network settings of this computer
 	Upstream resolver.Exchanger // replaces all upstreams, for tests
@@ -79,6 +80,7 @@ type App struct {
 	rate      [2]float64
 	extension *extInfo
 	buildMu   sync.Mutex
+	locked    bool // the services were locked when the policy was built
 
 	upMu       sync.Mutex // one update at a time
 	update     updateInfo
@@ -180,6 +182,7 @@ func (a *App) loop() {
 			go a.updateLists(false)
 		case <-save.C:
 			a.stats.save()
+			go a.followHours()
 			go a.updateLists(false)
 			go a.upgrade(false, false)
 		}
@@ -254,6 +257,7 @@ func (a *App) rebuild() {
 	a.buildMu.Lock()
 	defer a.buildMu.Unlock()
 	c := a.config()
+	lock := c.Hours.lock(time.Now())
 	var lists []*filter.List
 	info := map[string]listInfo{}
 	a.mu.Lock()
@@ -273,19 +277,30 @@ func (a *App) rebuild() {
 		lists = append(lists, l)
 	}
 	for _, s := range Services {
-		if c.Services[s.ID] {
+		if lock && c.Services[s.ID] {
 			l, _ := filter.Parse("service:"+s.ID, strings.NewReader("||"+strings.Join(s.Domains, "^\n||")+"^\n"))
 			lists = append([]*filter.List{l}, lists...)
 		}
 	}
 	e := filter.Build(lists, c.Rules)
 	a.mu.Lock()
-	a.lists, a.rules = info, e.Size()
+	a.lists, a.rules, a.locked = info, e.Size(), lock
 	a.mu.Unlock()
 	a.dns.SetPolicy(&resolver.Policy{Engine: e, Pool: a.pool(c), Local: a.localServers, SafeSearch: c.SafeSearch, Paused: a.isPaused}, true)
 	debug.FreeOSMemory()
 	if a.opt.ManageOS {
 		netcfg.FlushCache()
+	}
+}
+
+// followHours locks and unlocks the services when their time comes.
+func (a *App) followHours() {
+	a.mu.Lock()
+	due := a.cfg.Hours.lock(time.Now()) != a.locked
+	a.mu.Unlock()
+	if due {
+		a.rebuild()
+		a.refresh()
 	}
 }
 

@@ -23,7 +23,7 @@ func main() {
 	web := flag.String("http", core.DefaultHTTP, "interface address")
 	up := flag.String("upstream", "", "use this plain DNS server for everything")
 	flag.Parse()
-	o := core.Options{DataDir: *data, DNS: []string{*dns}, HTTP: *web, Lists: listFiles, UI: uiFS(), Version: version}
+	o := core.Options{DataDir: *data, DNS: []string{*dns}, HTTP: *web, Lists: listFiles, UI: uiFS(), Notes: noteFiles, Version: version}
 	if *up != "" {
 		o.Upstream = resolver.NewPlain("dev", *up)
 	}

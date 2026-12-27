@@ -55,7 +55,7 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.build.outputs.version }}
-        run: gh release create "v$VERSION" out/Naqaa-Setup.exe --target "$GITHUB_SHA" --title "نقاء $VERSION" --notes-file "notes/$VERSION.md"
+        run: gh release create "v$VERSION" out/Naqaa-Setup.exe --target "$GITHUB_SHA" --title "نقاء $VERSION" --notes "$(tail -n +2 "notes/$VERSION.md")"
 
   # Installs a build that calls itself 0.0.1 and waits until it has turned
   # itself into the version that was just published.

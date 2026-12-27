@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"time"
 
 	"naqaa/internal/netcfg"
 )
@@ -29,7 +30,29 @@ type Config struct {
 	KeepLog    bool            `json:"keepLog"`
 	Apps       []string        `json:"apps"` // programs without internet
 
+	Hours Hours `json:"hours"` // when the services are locked
+
 	ManualUpdate bool `json:"manualUpdate"` // new versions wait for the person
+}
+
+// Hours limits the locked services to a part of the day, in minutes after
+// midnight. It may run past midnight.
+type Hours struct {
+	On   bool `json:"on"`
+	From int  `json:"from"`
+	To   int  `json:"to"`
+}
+
+// lock reports whether the services are locked at this moment.
+func (h Hours) lock(now time.Time) bool {
+	if !h.On || h.From == h.To {
+		return true
+	}
+	m := now.Hour()*60 + now.Minute()
+	if h.From < h.To {
+		return m >= h.From && m < h.To
+	}
+	return m >= h.From || m < h.To
 }
 
 func defaults() Config {

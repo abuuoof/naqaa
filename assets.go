@@ -11,6 +11,9 @@ var listFiles embed.FS
 //go:embed ui
 var uiFiles embed.FS
 
+//go:embed notes/*.md
+var noteFiles embed.FS
+
 //go:embed assets/extension.zip
 var extensionZip []byte
 

@@ -69,7 +69,7 @@ func TestRealLists(t *testing.T) {
 			t.Errorf("not blocked: %s", h)
 		}
 	}
-	for _, h := range []string{"google.com", "www.youtube.com", "i.ytimg.com", "rr3---sn-hgn7yn7l.googlevideo.com", "web.whatsapp.com", "www.instagram.com", "x.com", "github.com", "login.live.com", "www.netflix.com", "store.steampowered.com", "www.noon.com", "www.amazon.ae", "tamm.abudhabi", "www.emiratesnbd.com", "smartpass.uaepass.ae", "www.stcpay.com.sa", "absher.sa", "claude.ai", "windowsupdate.com", "www.epicgames.com", "discord.com", "speed.cloudflare.com"} {
+	for _, h := range []string{"google.com", "www.youtube.com", "i.ytimg.com", "rr3---sn-hgn7yn7l.googlevideo.com", "web.whatsapp.com", "www.instagram.com", "x.com", "github.com", "login.live.com", "www.netflix.com", "store.steampowered.com", "www.noon.com", "www.amazon.ae", "tamm.abudhabi", "www.emiratesnbd.com", "smartpass.uaepass.ae", "www.stcpay.com.sa", "absher.sa", "wikipedia.org", "windowsupdate.com", "www.epicgames.com", "discord.com", "speed.cloudflare.com"} {
 		if v := e.Check(h); v.Blocked {
 			t.Errorf("wrongly blocked: %s by %s %s", h, v.Source, v.Rule)
 		}

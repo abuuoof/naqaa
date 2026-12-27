@@ -99,7 +99,7 @@ func (service) Execute(_ []string, req <-chan svc.ChangeRequest, st chan<- svc.S
 	}
 	a, err := core.Start(core.Options{
 		DataDir: dataDir(), DNS: []string{"127.0.0.1:53", "[::1]:53"}, HTTP: core.DefaultHTTP,
-		Lists: listFiles, UI: uiFS(), Version: version, ManageOS: true,
+		Lists: listFiles, UI: uiFS(), Notes: noteFiles, Version: version, ManageOS: true,
 		// Program Files, because ordinary programs cannot touch a file there.
 		Setup: filepath.Join(filepath.Dir(exe), "Naqaa-update.exe"), Install: runSetup,
 	})
