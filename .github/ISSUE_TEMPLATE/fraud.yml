@@ -1,0 +1,10 @@
+name: موقع احتيال
+description: موقع يسرق بيانات أو فلوس
+body:
+  - type: markdown
+    attributes: { value: "هذي الصفحة عامة. اكتب اسم الموقع فقط، بدون الرسالة ولا رقم المرسل ولا بياناتك. نراجعه مرتين قبل ما نضيفه. إذا دفعت، كلّم بنكك أول." }
+  - type: input
+    attributes: { label: اسم الموقع فقط, placeholder: example.com }
+    validations: { required: true }
+  - type: dropdown
+    attributes: { label: وش يدّعي؟, options: [شحنة أو بريد, بنك أو دفع, جهة حكومية, هدية لعبة, غير ذلك] }

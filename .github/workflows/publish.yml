@@ -1,0 +1,39 @@
+# Publishes the version on the branch release-files. Its files were built and
+# tested on Windows first. Start it by hand: Actions > Publish > Run workflow.
+name: Publish
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.publish.outputs.version }}
+      before: ${{ steps.publish.outputs.before }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: release-files }
+      - id: publish
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          sha256sum -c --strict SHA256SUMS
+          v=$(cat VERSION)
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "before=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" >> "$GITHUB_OUTPUT"
+          files="Naqaa-Setup.exe COMPONENTS.txt naqaa-extension-source.zip $(ls release.json release.json.sig 2>/dev/null || true)"
+          gh release create "v$v" $files --target main --title "نقاء $v" --notes "$(tail -n +2 notes.md)"
+
+  # A copy of the version before must turn itself into the new one.
+  update:
+    needs: publish
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          gh release download ${{ needs.publish.outputs.before }} --pattern Naqaa-Setup.exe
+          ./test/update.ps1 -Setup Naqaa-Setup.exe -Want ${{ needs.publish.outputs.version }}

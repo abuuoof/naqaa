@@ -1,0 +1,10 @@
+name: حجب خاطئ
+description: موقع سليم انحجب
+body:
+  - type: markdown
+    attributes: { value: "هذي الصفحة عامة. لا تكتب رقمك أو حسابك أو رسائلك." }
+  - type: input
+    attributes: { label: اسم الموقع فقط, placeholder: example.com }
+    validations: { required: true }
+  - type: textarea
+    attributes: { label: وش تعطّل؟ }
