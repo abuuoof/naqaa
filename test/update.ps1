@@ -12,7 +12,12 @@ if ($rt.version -eq $Want) { throw 'this is the new version already' }
 $h = @{ 'X-Naqaa-Token' = $rt.token; 'X-Naqaa' = '1' }
 $found = Invoke-RestMethod "http://$($rt.addr)/api/upgrade" -Method Post -Headers $h -Body '{"install":false}' -TimeoutSec 120
 "it found $($found.update.latest)"
-try { Invoke-RestMethod "http://$($rt.addr)/api/upgrade" -Method Post -Headers $h -Body '{"install":true}' -TimeoutSec 300 | Out-Null } catch { "the service went away: $_" }
+# Up to 1.7.1 the button is refused while the file is still being fetched, so press it again.
+foreach ($i in 1..20) {
+  try { Invoke-RestMethod "http://$($rt.addr)/api/upgrade" -Method Post -Headers $h -Body '{"install":true}' -TimeoutSec 300 | Out-Null; 'install was accepted'; break }
+  catch { if (-not $_.ErrorDetails.Message) { "the service went away: $_"; break }; "refused: $(($_.ErrorDetails.Message | ConvertFrom-Json).error)" }
+  Start-Sleep 5
+}
 
 foreach ($i in 1..60) {
   Start-Sleep 5
