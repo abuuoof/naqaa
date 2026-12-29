@@ -22,7 +22,11 @@ jobs:
           v=$(cat VERSION)
           echo "version=$v" >> "$GITHUB_OUTPUT"
           echo "before=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" >> "$GITHUB_OUTPUT"
-          files="Naqaa-Setup.exe COMPONENTS.txt naqaa-extension-source.zip $(ls release.json release.json.sig 2>/dev/null || true)"
+          # Installed copies read this instead of the API, which has an hourly limit.
+          jq -n --arg version "$v" --argjson size "$(stat -c %s Naqaa-Setup.exe)" --arg sha256 "$(sha256sum Naqaa-Setup.exe | cut -d' ' -f1)" \
+            --arg published "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --argjson signed "$(test -f release.json.sig && echo true || echo false)" \
+            '{$version, $size, $sha256, $published, $signed}' > latest.json
+          files="latest.json Naqaa-Setup.exe COMPONENTS.txt naqaa-extension-source.zip $(ls release.json release.json.sig 2>/dev/null || true)"
           gh release create "v$v" $files --target main --title "نقاء $v" --notes "$(tail -n +2 notes.md)"
 
   # A copy of the version before must turn itself into the new one.
